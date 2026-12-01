@@ -1,3 +1,5 @@
+import { treatmentSelectionProblem, orderVisitTreatments } from '../utils/treatmentSelection.js'
+import { PROCEDURE_CHART, isValidSurfaceList, normalizeSurfaces } from '../utils/treatmentChart.js'
 import { validationResult } from 'express-validator'
 import * as patientModel from '../models/patientModel.js'
 import * as treatmentModel from '../models/treatmentModel.js'
@@ -310,7 +312,7 @@ export const updateTreatment = asyncHandler(async (req, res) => {
 // Delete (maling entry): kasama ang marka nito sa chart
 export const deleteTreatment = asyncHandler(async (req, res) => {
   const { patient, treatment } = await findPatientTreatment(req)
-  const chartEntriesRemoved = await treatmentModel.deleteTreatment(treatment.id, { patientId: patient.id })
+  const chartEntriesRemoved = await treatmentModel.deleteTreatment(treatment.id, { patientId: patient.id, deletedBy: req.user.userId })
 
   await recordAuditLog({
     userId: req.user.userId,
@@ -341,7 +343,7 @@ function validateTreatmentEntry(entry, index) {
   if (procedureName.length > FIELD_LIMITS.procedureName) {
     throw new AppError(`${row}: procedure must be ${FIELD_LIMITS.procedureName} characters or fewer`, 422)
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(treatmentDate) || Number.isNaN(new Date(treatmentDate).getTime())) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(treatmentDate) || Number.isNaN(new Date(treatmentDate).getTime()) || new Date(treatmentDate).toISOString().slice(0, 10) !== treatmentDate) {
     throw new AppError(`${row}: a valid treatment date is required`, 422)
   }
   if (treatmentDate > clinicToday()) throw new AppError(`${row}: treatment date cannot be in the future`, 422)
@@ -351,8 +353,35 @@ function validateTreatmentEntry(entry, index) {
   if (notes.length > FIELD_LIMITS.notes) {
     throw new AppError(`${row}: notes must be ${FIELD_LIMITS.notes} characters or fewer`, 422)
   }
-  return { procedureName, treatmentDate, toothNumber: toothNumber || null, notes: notes || null }
+  if (!isValidSurfaceList(entry.surfaces)) throw new AppError(`${row}: select valid surfaces`, 422)
+  const surfaces = normalizeSurfaces(entry.surfaces)
+  if (PROCEDURE_CHART[procedureName]?.scope === 'surface' && toothNumber && toothNumber !== 'ALL' && !surfaces.length) {
+    throw new AppError(`${row}: select the treated surfaces`, 422)
+  }
+  if (surfaces.length && (!toothNumber || toothNumber === 'ALL' || PROCEDURE_CHART[procedureName]?.scope !== 'surface')) {
+    throw new AppError(`${row}: surfaces require a surface-specific procedure on one tooth`, 422)
+  }
+  const map = PROCEDURE_CHART[procedureName]
+  const chartCondition = entry.chartCondition || null
+  if (chartCondition && !map?.conditions.includes(chartCondition)) throw new AppError(`${row}: choose a valid chart condition for this procedure`, 422)
+  return { procedureName, treatmentDate, toothNumber: toothNumber || null, notes: notes || null, surfaces, chartCondition }
 }
+
+// Chairside multi-selection is distinct from legacy migration in the audit log.
+export const addVisitTreatments = asyncHandler(async (req, res) => {
+  const patient = await patientModel.findPatientByCode(req.params.code)
+  if (!patient) throw new AppError('Patient not found', 404)
+  const entries = req.body?.treatments
+  if (!Array.isArray(entries) || !entries.length || entries.length > 20) throw new AppError('Select between 1 and 20 procedures', 422)
+  const valid = entries.map(validateTreatmentEntry)
+  if (valid.some((entry) => !entry.toothNumber)) throw new AppError('Choose a tooth for each procedure', 422)
+  if (valid.some((entry) => PROCEDURE_CHART[entry.procedureName] && entry.toothNumber === 'ALL')) throw new AppError('Choose one tooth for a chart-linked procedure', 422)
+  const problem = treatmentSelectionProblem(valid)
+  if (problem) throw new AppError(problem, 409)
+  const treatments = await treatmentModel.createTreatments(orderVisitTreatments(valid).map((entry) => ({ ...entry, patientId: patient.id, createdBy: req.user.userId })))
+  for (const treatment of treatments) await recordAuditLog({ userId: req.user.userId, action: 'CREATE_TREATMENT', entityType: 'treatment', entityId: treatment.id, details: { patientId: patient.id, chartEntries: treatment.chart_entry_count }, ipAddress: req.ip })
+  res.status(201).json({ treatments })
+})
 
 export const addTreatmentsBatch = asyncHandler(async (req, res) => {
   const patient = await patientModel.findPatientByCode(req.params.code)

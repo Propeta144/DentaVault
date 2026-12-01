@@ -15,7 +15,6 @@ import { useSlowAfter, SERVER_WAKING_MESSAGE } from './hooks/useSlowAfter'
 // ang <PageLoader /> (tignan ang <Suspense> dito at sa AppLayout.jsx).
 // Eager pa rin ang AppLayout/ProtectedRoute — sila ang "shell" na laging
 // kailangan, kaya walang saysay na i-lazy.
-const WelcomePage = lazy(() => import('./pages/WelcomePage'))
 const LoginPage = lazy(() => import('./pages/LoginPage'))
 const DashboardPage = lazy(() => import('./pages/DashboardPage'))
 const PatientsListPage = lazy(() => import('./pages/PatientsListPage'))
@@ -29,6 +28,7 @@ const XrayPrintPage = lazy(() => import('./pages/XrayPrintPage'))
 const ChangePasswordPage = lazy(() => import('./pages/ChangePasswordPage'))
 const XrayInboxPage = lazy(() => import('./pages/XrayInboxPage'))
 const MigrationPage = lazy(() => import('./pages/MigrationPage'))
+const AccountsPage = lazy(() => import('./pages/AccountsPage'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage'))
 
 // Yung dentist, dashboard muna ang una niyang makikita — buong clinic view
@@ -37,21 +37,21 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage'))
 // siyang access.
 function HomeRedirect() {
   const { user } = useAuth()
+  if (user.role === 'admin') return <Navigate to="/accounts" replace />
   if (user.role === 'patient') {
     return <Navigate to={PROFILE_PATH} replace />
   }
   return <Navigate to="/dashboard" replace />
 }
 
-// "/": Welcome page kapag hindi naka-login (walang password field, tignan
-// WelcomePage.jsx); kapag naka-login, diretso sa dashboard/record gaya ng dati.
+// "/": diretso sa login kapag hindi naka-sign in; role home kapag naka-login.
 // Ang sapilitang pagpalit ng password ay hinaharang pa rin ng ProtectedRoute
 // ng pupuntahang page.
 function RootRoute() {
   const { user, loading } = useAuth()
   const slow = useSlowAfter(loading)
   if (loading) return <PageLoader fullScreen hint={slow ? SERVER_WAKING_MESSAGE : null} />
-  return user ? <HomeRedirect /> : <WelcomePage />
+  return user ? <HomeRedirect /> : <Navigate to="/login" replace />
 }
 
 function App() {
@@ -87,7 +87,7 @@ function App() {
                   <Route index element={<PatientRegisterPage />} />
                 </Route>
                 <Route path="patients/profile" element={<PatientProfilePage />} />
-                <Route path="audit-log" element={<ProtectedRoute allowedRoles={['dentist']} />}>
+                <Route path="audit-log" element={<ProtectedRoute allowedRoles={['dentist', 'admin']} />}>
                   <Route index element={<AuditLogPage />} />
                 </Route>
                 <Route path="dashboard" element={<ProtectedRoute allowedRoles={['dentist']} />}>
@@ -99,6 +99,7 @@ function App() {
                 <Route path="migration" element={<ProtectedRoute allowedRoles={['dentist']} />}>
                   <Route index element={<MigrationPage />} />
                 </Route>
+                <Route path="accounts" element={<ProtectedRoute allowedRoles={['admin']} />}><Route index element={<AccountsPage />} /></Route>
                 {/* Settings: dentist at patient (kanya-kanyang account) */}
                 <Route path="settings" element={<SettingsPage />} />
               </Route>

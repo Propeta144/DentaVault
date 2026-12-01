@@ -1,5 +1,6 @@
+import { annotationFingerprint } from '../../utils/annotationContent.js'
 import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState, useCallback } from 'react'
-import { PenLine, Type, Undo2, Redo2, Save, ZoomIn, ZoomOut, X, Printer, Trash2, Hand, Eye, EyeOff, SlidersHorizontal, RotateCcw, Loader2, FileText } from 'lucide-react'
+import { PenLine, Type, Undo2, Redo2, Save, ZoomIn, ZoomOut, X, Printer, Trash2, Hand, Eye, EyeOff, SlidersHorizontal, RotateCcw, Loader2, FileText, History } from 'lucide-react'
 import { fetchXrayObjectUrl, saveAnnotations } from '../../services/xrays'
 import { useToast } from '../../context/ToastContext'
 import { openPrintTab, PROFILE_PATH } from '../../utils/selectedPatient'
@@ -7,6 +8,8 @@ import { drawShapes, ANNOTATION_TEXT_MAX } from './drawAnnotations'
 import { createAnnotationHistory, annotationHistoryReducer } from './annotationHistory'
 import DeleteXrayModal from './DeleteXrayModal'
 import Modal from '../common/Modal'
+import AnnotationRevisions from './AnnotationRevisions'
+import { formatDateTime } from '../../utils/formatDate'
 import XrayReviewBadge from './XrayReviewBadge'
 import { fitXrayScale, MIN_XRAY_ZOOM, MAX_XRAY_ZOOM } from '../../utils/xrayView'
 
@@ -63,6 +66,8 @@ export default function XrayViewer({ xray, patientCode, canAnnotate, canDelete =
   // cleanShapes: walang sirang entry na ipapakita o ipapadala ulit pag-save (#41)
   const [annotationHistory, dispatchAnnotations] = useReducer(annotationHistoryReducer, xray.annotations, createAnnotationHistory)
   const { shapes, undone } = annotationHistory
+  const [showHistory, setShowHistory] = useState(false)
+  const [savedXray, setSavedXray] = useState(xray)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [deleting, setDeleting] = useState(false)
@@ -72,8 +77,8 @@ export default function XrayViewer({ xray, patientCode, canAnnotate, canDelete =
   // kasalukuyang `shapes` nang walang deep-equal. Naka-ref (hindi state) kasi
   // hindi dapat mag-trigger ng re-render sa sarili niya, updater lang siya
   // ng "saved" checkpoint pagkatapos ng successful save.
-  const savedShapesRef = useRef(JSON.stringify(shapes))
-  const hasUnsavedChanges = JSON.stringify(shapes) !== savedShapesRef.current
+  const savedShapesRef = useRef(annotationFingerprint(shapes))
+  const hasUnsavedChanges = annotationFingerprint(shapes) !== savedShapesRef.current
   // In-progress text annotation: inline input na naka-anchor sa tap point,
   // kapalit ng window.prompt() para hindi na umaalis yung annotation flow
   // sa sarili nating styled UI papunta sa native OS dialog. Null kapag
@@ -282,12 +287,14 @@ export default function XrayViewer({ xray, patientCode, canAnnotate, canDelete =
   }
 
   async function handleSave() {
+    if (saving || !hasUnsavedChanges) return
     setSaving(true)
     setError('')
     try {
-      await saveAnnotations(xray.id, shapes)
-      savedShapesRef.current = JSON.stringify(shapes)
-      showToast('Annotations saved.', { type: 'success' })
+      const updated = await saveAnnotations(xray.id, shapes, Number(savedXray.annotation_version || 0))
+      setSavedXray(updated)
+      savedShapesRef.current = annotationFingerprint(shapes)
+      showToast(updated.annotations_unchanged ? 'No annotation changes to save.' : 'Annotations saved.', { type: 'success' })
     } catch (err) {
       const message = err.response?.data?.error || 'Failed to save annotations'
       setError(message)
@@ -305,9 +312,11 @@ export default function XrayViewer({ xray, patientCode, canAnnotate, canDelete =
       <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 px-3 py-2.5 text-white sm:px-4">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="max-w-[70vw] truncate text-base font-medium sm:max-w-sm">{xray.original_filename}</span>
+          {savedXray.annotations_updated_at && <span className="text-xs text-slate-300">Annotations saved {formatDateTime(savedXray.annotations_updated_at)} ? {savedXray.annotations_updated_by_name || 'Recorded user'}</span>}
           <XrayReviewBadge xray={xray} viewerRole={canAnnotate ? 'dentist' : 'patient'} />
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {canAnnotate && !isPdf && <button type="button" disabled={saving || fileLoading || !imageUrl} onClick={() => { setTool('pan'); setShowHistory(true) }} className="flex min-h-11 items-center gap-1.5 rounded bg-slate-800 px-3 text-sm hover:bg-slate-700 disabled:opacity-50"><History className="h-4 w-4" />History</button>}
           {!isPdf && (
             <button type="button" title="Drag to pan" aria-pressed={panMode} onClick={() => setTool('pan')}
               className={`flex min-h-11 items-center gap-1.5 rounded px-3 text-sm font-medium ${panMode ? 'bg-sky-600' : 'bg-slate-800 hover:bg-slate-700'}`}>
@@ -348,9 +357,9 @@ export default function XrayViewer({ xray, patientCode, canAnnotate, canDelete =
               </button>
               <button
                 type="button"
-                title="Save Annotations"
+                title={hasUnsavedChanges ? "Save Annotations" : "No annotation changes to save"}
                 onClick={handleSave}
-                disabled={saving}
+                disabled={saving || !hasUnsavedChanges || Boolean(textInput)}
                 className="flex min-h-11 items-center gap-1.5 rounded bg-emerald-700 px-3 text-sm font-semibold transition-colors hover:bg-emerald-800 disabled:opacity-50"
               >
                 <Save className="h-4 w-4" />
@@ -520,6 +529,7 @@ export default function XrayViewer({ xray, patientCode, canAnnotate, canDelete =
         <DeleteXrayModal xray={xray} byPatient={!canAnnotate} onClose={() => setDeleting(false)} onDeleted={onClose} />
       )}
 
+      {showHistory && <AnnotationRevisions xrayId={xray.id} imageUrl={imageUrl} onClose={() => setShowHistory(false)} />}
       {confirmingClose && (
         <Modal title="Discard unsaved annotations?" onClose={() => setConfirmingClose(false)}>
           <div className="space-y-4">

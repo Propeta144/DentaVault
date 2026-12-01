@@ -16,13 +16,13 @@ test('audit exact selectors and dates reject malformed filters before database a
   await assert.rejects(invoke(controller.filterOptions, { kind: ['patients'] }), (error) => error.status === 400)
 })
 
-test('all audit routes retain dentist-only access', () => {
+test('audit routes allow dentist and administrator access only', () => {
   for (const path of ['/audit-logs', '/audit-logs/actions', '/audit-logs/filter-options']) {
     const route = router.stack.find((layer) => layer.route?.path === path).route
-    for (const role of ['patient', undefined, 'dentist']) {
+    for (const role of ['patient', undefined, 'dentist', 'admin']) {
       let error
       route.stack[0].handle({ user: { role } }, {}, (value) => { error = value })
-      assert.equal(error?.status, role === 'dentist' ? undefined : 403)
+      assert.equal(error?.status, ['dentist', 'admin'].includes(role) ? undefined : 403)
     }
   }
 })

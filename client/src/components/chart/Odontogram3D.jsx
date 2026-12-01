@@ -213,7 +213,7 @@ export default function Odontogram3D({ patientId, canEdit, onPendingChange, aler
                   : 'Choose a condition first, then draw on a tooth.'}
             </p>
           </div>
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Pen condition">
+          {penActive && <div className="flex flex-wrap gap-2" role="group" aria-label="Pen condition">
             {PEN_CONDITIONS.map((c) => (
               <button
                 key={c.code}
@@ -231,7 +231,7 @@ export default function Odontogram3D({ patientId, canEdit, onPendingChange, aler
                 {c.label}
               </button>
             ))}
-          </div>
+          </div>}
 
           {hasPending && (
             <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2">

@@ -20,7 +20,7 @@ import {
   FileCheck2,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
-import { getPatient, listTreatments, addTreatment, updateTreatment, getPortalAccount } from '../services/patients'
+import { getPatient, listTreatments, addVisitTreatments, updateTreatment, getPortalAccount } from '../services/patients'
 import AddTreatmentForm from '../components/patients/AddTreatmentForm'
 import DeleteTreatmentModal from '../components/patients/DeleteTreatmentModal'
 import IntraoralExam from '../components/chart/IntraoralExam'
@@ -214,7 +214,7 @@ export default function PatientProfilePage() {
   }, [tab, reloadTreatments])
 
   async function handleAddTreatment(payload, { keepOpen }) {
-    await addTreatment(id, payload)
+    await addVisitTreatments(id, payload.treatments)
     await reloadTreatments()
     setTab('history') // para makita agad ang bagong entry
     if (!keepOpen) setAddingTreatment(false) // "Add another" = manatiling bukas
@@ -646,7 +646,7 @@ export default function PatientProfilePage() {
           maxWidth="max-w-4xl"
           notice={<PatientAlertStrip {...alerts} />}
         >
-          <AddTreatmentForm onSubmit={handleAddTreatment} guard={addTreatmentGuard} />
+          <AddTreatmentForm alerts={alerts} onSubmit={handleAddTreatment} guard={addTreatmentGuard} />
         </Modal>
       )}
 
@@ -657,7 +657,7 @@ export default function PatientProfilePage() {
           maxWidth="max-w-4xl"
           notice={<PatientAlertStrip {...alerts} />}
         >
-          <AddTreatmentForm treatment={editingTreatment} onSubmit={handleEditTreatment} guard={editTreatmentGuard} />
+          <AddTreatmentForm alerts={alerts} treatment={editingTreatment} onSubmit={handleEditTreatment} guard={editTreatmentGuard} />
         </Modal>
       )}
 

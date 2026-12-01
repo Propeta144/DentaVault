@@ -70,7 +70,7 @@ const TEMPLATE_COLUMN_TITLES = {
   email: 'Email',
   address: 'Address *',
   medical_history: 'Medical History',
-  allergies: 'Allergies (or None)',
+  allergies: 'Allergies * (or None)',
   emergency_contact_name: 'Emergency Contact Name *',
   emergency_contact_phone: 'Emergency Contact Phone *',
   procedure_name: 'Procedure (past visit)',
@@ -107,7 +107,7 @@ const BOOL_COLUMNS = new Set(EXTRA_PATIENT_FIELDS.filter((f) => f.type === 'bool
 // Default = Excel (.xlsx); `?format=csv` = CSV (para sa ibang spreadsheet app).
 export const downloadTemplate = asyncHandler(async (req, res) => {
   if (req.query.format === 'csv') {
-    const csv = IMPORT_TEMPLATE_HEADERS.map((field) => csvField(TEMPLATE_COLUMN_TITLES[field])).join(',') + '\n'
+    const csv = IMPORT_TEMPLATE_HEADERS.map((field) => csvField(field === 'treatment_surfaces' ? 'Treatment surfaces (M,D,O,F,L)' : TEMPLATE_COLUMN_TITLES[field])).join(',') + '\n'
     res.setHeader('Content-Type', 'text/csv')
     res.setHeader('Content-Disposition', 'attachment; filename="dentavault-patient-import-template.csv"')
     return res.send(csv)
@@ -115,7 +115,7 @@ export const downloadTemplate = asyncHandler(async (req, res) => {
 
   const columns = IMPORT_TEMPLATE_HEADERS.map((field) => ({
     field,
-    title: TEMPLATE_COLUMN_TITLES[field],
+    title: field === 'treatment_surfaces' ? 'Treatment surfaces (M,D,O,F,L)' : TEMPLATE_COLUMN_TITLES[field],
     kind: TEXT_COLUMNS.has(field) ? 'text' : DATE_COLUMNS.has(field) ? 'date' : 'general',
     choices: field === 'sex' ? ['male', 'female']
       : field === 'emergency_contact_relationship' ? EMERGENCY_RELATIONSHIPS

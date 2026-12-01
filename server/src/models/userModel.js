@@ -24,6 +24,7 @@ export async function findUserById(id) {
   const [rows] = await pool.execute(
     `SELECT u.id, u.patient_id AS patientId, p.patient_code AS patientCode, u.role, u.email,
             u.full_name AS fullName, u.is_active AS isActive,
+            CASE WHEN u.role = 'patient' THEN p.contact_number ELSE u.contact_number END AS contactNumber,
             u.must_change_password AS mustChangePassword, u.token_version AS tokenVersion,
             CASE WHEN u.role = 'patient' THEN p.photo_version ELSE u.photo_version END AS photoVersion
      FROM users u
@@ -42,7 +43,8 @@ export async function findUserById(id) {
 // (primary key), pero ito ang nagpapahinto agad sa mga lumang token.
 export async function findUserAuthState(id) {
   const [rows] = await pool.execute(
-    `SELECT u.is_active AS isActive, u.token_version AS tokenVersion,
+    `SELECT u.is_active AS isActive, u.token_version AS tokenVersion, u.role,
+            u.patient_id AS patientId, u.must_change_password AS mustChangePassword,
             u.session_end_reason AS sessionEndReason,
             (p.deleted_at IS NOT NULL) AS patientDeleted
      FROM users u
@@ -54,6 +56,9 @@ export async function findUserAuthState(id) {
   if (!row) return null
   return {
     isActive: Boolean(row.isActive),
+    role: row.role,
+    patientId: row.patientId,
+    mustChangePassword: Boolean(row.mustChangePassword),
     tokenVersion: Number(row.tokenVersion),
     sessionEndReason: row.sessionEndReason,
     patientDeleted: Boolean(row.patientDeleted),

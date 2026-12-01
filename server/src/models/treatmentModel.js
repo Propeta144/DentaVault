@@ -1,3 +1,6 @@
+import AppError from '../utils/AppError.js'
+import { assertChartInput } from '../utils/chartInput.js'
+import { archiveLinkedChartEntries } from '../services/chartHistoryService.js'
 import pool from '../config/db.js'
 import { lockChartPatient, withChartMutation } from '../services/chartMutationService.js'
 import { clinicToday } from '../utils/validators.js'
@@ -53,15 +56,17 @@ function recordedAtFor(treatmentDate) {
 // createWholeToothEntry sa chartModel.js.
 export async function insertChartRows(
   conn,
-  { patientId, treatmentId, plan, notes, recordedBy, treatmentDate, strokeData = null },
+  { patientId, treatmentId, plan, notes, recordedBy, treatmentDate, strokeData = null, excludeTreatmentId },
 ) {
   const surfaces = plan.surfaces[0] === 'whole' ? ['whole', ...TOOTH_SURFACES] : plan.surfaces
-  const recordedAt = treatmentDate ? recordedAtFor(treatmentDate) : null
+  const recordedAt = (treatmentDate ? recordedAtFor(treatmentDate) : null) || new Date()
+  await assertChartInput(conn, { patientId, toothNumber: plan.toothNumber, conditionCode: plan.conditionCode, surfaces: plan.surfaces,
+    before: treatmentDate && treatmentDate !== clinicToday() ? `${treatmentDate} 23:59:59` : null, excludeTreatmentId })
   const ids = []
   for (const surface of surfaces) {
     const [result] = await conn.execute(
-      `INSERT INTO chart_entries (patient_id, treatment_id, tooth_number, surface, condition_code, notes, stroke_data, recorded_by, recorded_at)
-       VALUES (:patientId, :treatmentId, :toothNumber, :surface, :conditionCode, :notes, :strokeData, :recordedBy, COALESCE(:recordedAt, NOW()))`,
+      `INSERT INTO chart_entries (patient_id, treatment_id, tooth_number, surface, condition_code, notes, stroke_data, recorded_by, recorded_at, entered_at)
+       VALUES (:patientId, :treatmentId, :toothNumber, :surface, :conditionCode, :notes, :strokeData, :recordedBy, COALESCE(:recordedAt, NOW()), NOW(6))`,
       {
         patientId,
         treatmentId,
@@ -119,6 +124,9 @@ async function insertTreatmentRow(conn, { patientId, procedureName, toothNumber,
 export async function createTreatment(input, { conn: outerConn } = {}) {
   const run = async (conn) => {
     await lockChartPatient(conn, input.patientId)
+    if (input.rejectDuplicate && await findDuplicateTreatment(input.patientId, input, { conn })) {
+      throw new AppError('This exact visit is already recorded. Change the date, tooth, surfaces, or notes if this is a separate visit.', 409, { duplicateTreatment: true })
+    }
     const id = await insertTreatmentRow(conn, input)
     const plan = chartPlanFor({
       procedureName: input.procedureName,
@@ -145,7 +153,10 @@ export async function createTreatment(input, { conn: outerConn } = {}) {
 export async function createTreatments(inputs) {
   return withTransaction(async (conn) => {
     const rows = []
-    for (const input of inputs) rows.push(await createTreatment(input, { conn }))
+    for (const input of inputs.map((row, index) => ({ ...row, rowNumber: index + 1 })).sort((a, b) => a.treatmentDate.localeCompare(b.treatmentDate))) {
+      try { rows.push(await createTreatment({ ...input, rejectDuplicate: true }, { conn })) }
+      catch (error) { if (error.status) throw new AppError(`Row ${input.rowNumber}: ${error.message}`, error.status); throw error }
+    }
     return rows
   })
 }
@@ -225,12 +236,16 @@ export async function updateTreatment(id, input) {
       linked[0].condition_code === plan.conditionCode &&
       sameSet(linkedSurfaces, plan.surfaces)
 
+    if (linked.length) await archiveLinkedChartEntries(conn, id, input.updatedBy, 'corrected')
+
     if (unchanged) {
+      await assertChartInput(conn, { patientId: input.patientId, toothNumber: plan.toothNumber, conditionCode: plan.conditionCode, surfaces: plan.surfaces,
+        before: input.treatmentDate !== clinicToday() ? `${input.treatmentDate} 23:59:59` : null, excludeTreatmentId: id })
       await conn.execute(
-        `UPDATE chart_entries SET notes = :notes, recorded_at = COALESCE(:recordedAt, recorded_at)
+        `UPDATE chart_entries SET notes = :notes, recorded_at = COALESCE(:recordedAt, recorded_at), entered_at = NOW(6), recorded_by = :updatedBy
          WHERE treatment_id = :id`,
         // Ngayong araw pa rin = hindi ginagalaw ang oras
-        { id, notes: input.notes ?? null, recordedAt: recordedAtFor(input.treatmentDate) },
+        { id, notes: input.notes ?? null, recordedAt: recordedAtFor(input.treatmentDate), updatedBy: input.updatedBy },
       )
       chartChange = 'updated'
     } else {
@@ -257,11 +272,22 @@ export async function updateTreatment(id, input) {
 
 // Pagbura (maling entry): kasama ang marka nito sa chart. Ibinabalik ang
 // bilang ng nabura na chart entries (para sa audit log).
-export async function deleteTreatment(id, { patientId }) {
+export async function deleteTreatment(id, { patientId, deletedBy }) {
   return withTransaction(async (conn) => {
     await lockChartPatient(conn, patientId)
+    await archiveLinkedChartEntries(conn, id, deletedBy, 'deleted')
     const [chart] = await conn.execute('DELETE FROM chart_entries WHERE treatment_id = :id', { id })
     await conn.execute('DELETE FROM treatments WHERE id = :id', { id })
     return chart.affectedRows
   })
+}
+
+export async function findDuplicateTreatment(patientId, input, { conn = pool } = {}) {
+  const [rows] = await conn.execute(`SELECT id FROM treatments WHERE patient_id = :patientId
+    AND procedure_name = :procedure AND treatment_date = :date AND tooth_number <=> :tooth
+    AND COALESCE(surfaces, '') = :surfaces AND COALESCE(notes, '') = :notes LIMIT 1`, {
+    patientId, procedure: input.procedureName, date: input.treatmentDate, tooth: input.toothNumber || null,
+    surfaces: normalizeSurfaces(input.surfaces).join(','), notes: input.notes || '',
+  })
+  return rows[0] || null
 }

@@ -4,7 +4,8 @@ import { getToothHistory } from '../../services/chart'
 import { listTreatments } from '../../services/patients'
 import { ALL_TEETH, SURFACES, conditionLabel, surfaceLetters } from '../../constants/dental'
 import { toothTreatments } from '../../utils/toothDetails'
-import { formatDate } from '../../utils/formatDate'
+import { formatDate, formatDateTime } from '../../utils/formatDate'
+import { chartHistoryFindings } from '../../utils/chartHistory'
 import StatusBadge from '../common/StatusBadge'
 
 // Iisang read-only history para sa dentist editor at patient tooth details.
@@ -78,12 +79,14 @@ export default function ToothHistory({ patientId, toothNumber, initiallyExpanded
                   <p className="text-sm text-slate-600">No condition history recorded for this tooth.</p>
                 ) : (
                   <ol className="max-h-48 space-y-2 overflow-y-auto">
-                    {result.history.map((entry) => (
-                      <li key={entry.id} className="border-b border-slate-200 pb-2 text-sm last:border-0 last:pb-0">
+                    {chartHistoryFindings(result.history).map((entry) => (
+                      <li key={`${entry.id}-${entry.revision_id || 0}`} className="border-b border-slate-200 pb-2 text-sm last:border-0 last:pb-0">
                         <p className="font-medium text-slate-900">
                           {SURFACES.find((s) => s.code === entry.surface)?.label || entry.surface} · {entry.is_cleared ? 'Removed: ' : ''}{conditionLabel(entry.condition_code)}
                         </p>
-                        <p className="text-slate-600">{formatDate(entry.recorded_at)}</p>
+                        <p className="text-slate-600">Finding date: {formatDate(entry.recorded_at)} · {entry.dentist_name || 'Recorded user'}</p>
+                        {entry.entered_at && <p className="text-xs text-slate-600">Entered {formatDateTime(entry.entered_at)}</p>}
+                        {entry.history_action && entry.history_action !== 'recorded' && <p className="text-xs text-slate-600">Previous version · {entry.history_action} {formatDateTime(entry.changed_at)} by {entry.changed_by_name || 'Recorded user'}</p>}
                         {entry.notes && <p className="mt-1 break-words text-slate-700">{entry.notes}</p>}
                       </li>
                     ))}

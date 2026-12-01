@@ -1,4 +1,7 @@
-import { useId, useState } from 'react'
+import CategoryPicker from '../common/CategoryPicker'
+import ClinicalCautions from '../common/ClinicalCautions'
+import { clinicalCautions } from '../../utils/clinicalCautions'
+import { useId, useRef, useState } from 'react'
 import { AlertTriangle, ClipboardList, Clock, Trash2 } from 'lucide-react'
 import Modal from '../common/Modal'
 import { PatientAlertStrip } from '../common/MedicalAlertBadge'
@@ -13,6 +16,7 @@ import {
   procedureForCondition,
   toothOrientation,
 } from '../../constants/dental'
+import { chartInputProblem } from '../../utils/chartInput'
 import ToothHistory from './ToothHistory'
 import { useToast } from '../../context/ToastContext'
 import { formatDate } from '../../utils/formatDate'
@@ -186,6 +190,15 @@ export default function ChartEntryModal({
   const [addTreatmentChoice, setAddTreatmentChoice] = useState(null)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+  const errorRef = useRef(null)
+  const [reviewedKey, setReviewedKey] = useState('')
+  function reportError(message) {
+    setError(message)
+    requestAnimationFrame(() => {
+      errorRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      errorRef.current?.focus({ preventScroll: true })
+    })
+  }
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [confirmAge, setConfirmAge] = useState(false)
   const ageCaution = dentitionAgeCaution(dateOfBirth, toothNumber)
@@ -199,6 +212,17 @@ export default function ChartEntryModal({
   const alreadyInHistory =
     Boolean(currentEntry?.treatment_id) && currentEntry.condition_code === conditionCode
   const addTreatment = Boolean(procedureName) && (addTreatmentChoice ?? !alreadyInHistory)
+
+  const reviewKey = JSON.stringify({ conditionCode, surface, addTreatment, allergies: alerts?.allergies, medicalHistory: alerts?.medicalHistory })
+  const reviewed = reviewedKey === reviewKey
+  const needsReview = clinicalCautions(alerts, { conditionCode, performed: addTreatment }).length > 0
+
+  function selectCondition(code) {
+    setConditionCode(code)
+    const problem = chartInputProblem(Object.values(toothState || (fixedEntry ? { [fixedEntry.surface]: fixedEntry } : {})), { conditionCode: code, surfaces: [isWholeTooth || isWholeToothCondition(code) ? 'whole' : surface] })
+    if (problem) reportError(problem)
+    else setError('')
+  }
 
   // Pagpalit ng surface: parang direktang tinapik ang bagong surface, kaya
   // ang marka nito ang lumalabas (o walang napili kapag wala pa). Hindi
@@ -218,9 +242,12 @@ export default function ChartEntryModal({
     e?.preventDefault()
     if (submitting) return
     if (!conditionCode) {
-      setError('Choose a condition first.')
+      reportError('Choose a condition first.')
       return
     }
+    const problem = chartInputProblem(Object.values(toothState || (fixedEntry ? { [fixedEntry.surface]: fixedEntry } : {})), { conditionCode, surfaces: [applyToWholeTooth ? 'whole' : surface] })
+    if (problem) { reportError(problem); return }
+    if (needsReview && !reviewed) { reportError('Review the allergy and medical-history cautions, then confirm the review before saving.'); return }
     setError('')
     if (ageCaution && !ageConfirmed) {
       setConfirmAge(true)
@@ -253,7 +280,7 @@ export default function ChartEntryModal({
       onClose()
     } catch (err) {
       const message = err.response?.data?.error || 'Failed to update chart'
-      setError(message)
+      reportError(message)
       showToast(message, { type: 'error' })
     } finally {
       setSubmitting(false)
@@ -269,7 +296,7 @@ export default function ChartEntryModal({
       showToast(`Condition removed from tooth ${toothNumber}.`, { type: 'success' })
       onClose()
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to delete condition')
+      reportError(err.response?.data?.error || 'Failed to delete condition')
     } finally {
       setSubmitting(false)
     }
@@ -300,7 +327,7 @@ export default function ChartEntryModal({
             <div><dt className="text-sm text-slate-500">Condition</dt><dd className="text-slate-800">{selectedLabel}</dd></div>
           </dl>
           {addTreatment && <p className="text-sm text-slate-600">Also adds {procedureName} to Treatment History.</p>}
-          {error && <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-base text-red-700">{error}</p>}
+          {error && <p ref={errorRef} tabIndex={-1} role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-base text-red-700">{error}</p>}
           <div className="flex flex-col gap-2 sm:flex-row">
             <button type="button" onClick={backToEntry} disabled={submitting}
               className="min-h-11 flex-1 rounded-md border border-slate-300 bg-white px-4 py-3 text-base font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">Back to Entry</button>
@@ -331,7 +358,7 @@ export default function ChartEntryModal({
               <p className="mt-1">Treatment History entries will remain. To delete an incorrect treatment, use Treatment History.</p>
             </div>
           </div>
-          {error && <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-base text-red-700">{error}</p>}
+          {error && <p ref={errorRef} tabIndex={-1} role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-base text-red-700">{error}</p>}
           <div className="flex gap-2">
             <button type="button" disabled={submitting} onClick={() => { setConfirmDelete(false); setError('') }}
               className="min-h-11 flex-1 rounded-md border border-slate-300 bg-white px-4 py-3 text-base font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
@@ -385,7 +412,7 @@ export default function ChartEntryModal({
         )}
 
         {error && (
-          <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-base text-red-700">
+          <div ref={errorRef} tabIndex={-1} role="alert" className="scroll-m-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-base text-red-700 outline-none">
             {error}
           </div>
         )}
@@ -418,43 +445,10 @@ export default function ChartEntryModal({
           <p id={`${formId}-condition`} className="mb-2 block text-base font-medium text-slate-700">
             Condition
           </p>
-          {/* radiogroup: para malaman ng screen reader kung alin ang napili.
-              Naka-grupo (gaya ng legend ng papel na chart ng clinic), at may
-              letter code bawat isa (ito ang nakasulat sa ngipin). */}
-          <div role="radiogroup" aria-labelledby={`${formId}-condition`} className="space-y-3">
-            {CONDITION_GROUPS.map((group) => {
-              const items = availableConditions.filter((c) => c.group === group.code)
-              if (items.length === 0) return null
-              return (
-                <div key={group.code}>
-                  <p className="mb-1.5 text-sm font-semibold text-slate-600">{group.label}</p>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {items.map((c) => (
-                      <button
-                        key={c.code}
-                        type="button"
-                        role="radio"
-                        aria-checked={conditionCode === c.code}
-                        onClick={() => setConditionCode(c.code)}
-                        className={`flex min-h-11 items-center gap-2.5 rounded-md border px-3 py-2 text-left text-base transition-all duration-150 ${
-                          conditionCode === c.code
-                            ? 'border-sky-500 bg-sky-50 text-sky-900 shadow-sm ring-1 ring-sky-500'
-                            : 'border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
-                        }`}
-                      >
-                        <span
-                          className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/10"
-                          style={{ backgroundColor: c.color }}
-                        />
-                        <span className="w-6 shrink-0 font-semibold">{c.letter}</span>
-                        {c.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
+          <CategoryPicker groups={CONDITION_GROUPS}
+            items={availableConditions.map((c) => ({ value: c.code, label: `${c.letter} - ${c.label}`, group: c.group, color: c.color }))}
+            selected={conditionCode ? [conditionCode] : []} onToggle={selectCondition} label="Condition categories" />
+          <p className="mt-2 text-xs text-slate-500">One current condition per surface. Earlier findings remain in tooth history.</p>
         </div>
 
         {applyToWholeTooth && conditionCode && (
@@ -506,6 +500,8 @@ export default function ChartEntryModal({
               </span>
             </span>
           </label>
+
+        <ClinicalCautions alerts={alerts} conditionCode={conditionCode} performed={Boolean(procedureName)} requireReview={addTreatment} reviewed={reviewed} onReview={(checked) => setReviewedKey(checked ? reviewKey : '')} />
 
         {onDelete && currentEntry && (
           <button type="button" disabled={submitting} onClick={() => { setError(''); setConfirmDelete(true) }}

@@ -1,6 +1,7 @@
 import { Suspense, lazy, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { PenLine, FileSpreadsheet, ArchiveRestore, ArrowRight, Check } from 'lucide-react'
+import Modal from '../components/common/Modal'
 import PageLoader from '../components/common/PageLoader'
 
 // Lazy (Feature #9): ang napiling paraan LANG ang dina-download — hindi
@@ -20,7 +21,7 @@ const MODES = [
     icon: PenLine,
     title: 'Manual Entry',
     // Nakatuon sa papel na folder ng clinic (bolder, critique 2026-10-25)
-    description: "From one patient's paper folder: their chart and past visits.",
+    description: 'Encode directly from paper; no spreadsheet needed.',
     steps: ['Find or register the patient', 'Add each past visit', 'Save them all at once'],
     cta: 'Start manual entry',
   },
@@ -28,7 +29,7 @@ const MODES = [
     value: 'bulk',
     icon: FileSpreadsheet,
     title: 'Bulk Import (Excel or CSV)',
-    description: 'For many folders typed into a spreadsheet first.',
+    description: 'Optional: import a prepared spreadsheet for multiple patients.',
     steps: ['Download the Excel template', 'Type one row per visit', 'Check it, then import'],
     cta: 'Import a file',
   },
@@ -39,7 +40,15 @@ export default function MigrationPage() {
   // Manual Entry at napili na ang bagong patient
   const location = useLocation()
   const returned = location.state?.mode === 'manual' ? location.state : null
-  const [mode, setMode] = useState(returned ? 'manual' : null)
+  const [mode, setMode] = useState('manual')
+  const [hasManualChanges, setHasManualChanges] = useState(false)
+  const [manualBusy, setManualBusy] = useState(false)
+  const [pendingMode, setPendingMode] = useState(null)
+  function chooseMode(next) {
+    if (manualBusy || next === mode) return
+    if (mode === 'manual' && hasManualChanges) setPendingMode(next)
+    else setMode(next)
+  }
 
   return (
     <div>
@@ -51,7 +60,7 @@ export default function MigrationPage() {
         <p className="text-base text-slate-500">Digitize and import old paper-based patient records into DentaVault.</p>
       </div>
 
-      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2" role="radiogroup" aria-label="Migration method">
+      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Migration method">
         {MODES.map((m) => {
           const selected = mode === m.value
           return (
@@ -60,7 +69,8 @@ export default function MigrationPage() {
               type="button"
               role="radio"
               aria-checked={selected}
-              onClick={() => setMode(m.value)}
+              onClick={() => chooseMode(m.value)}
+              disabled={manualBusy}
               className={`flex items-start gap-4 rounded-xl border bg-white p-4 text-left shadow-sm transition-all sm:p-5 ${
                 selected
                   ? 'border-sky-500 ring-2 ring-sky-100'
@@ -77,15 +87,6 @@ export default function MigrationPage() {
               <span className="min-w-0">
                 <span className="block text-base font-semibold text-slate-900">{m.title}</span>
                 <span className="block text-sm text-slate-600">{m.description}</span>
-                {/* Maikling hakbang: alam agad kung ano ang mangyayari */}
-                <span className="mt-2 block space-y-0.5 text-sm text-slate-700">
-                  {m.steps.map((step, i) => (
-                    <span key={step} className="flex items-baseline gap-2">
-                      <span className="w-4 shrink-0 text-right font-semibold tabular-nums text-sky-700">{i + 1}</span>
-                      {step}
-                    </span>
-                  ))}
-                </span>
                 {/* Mukhang action (kulay ng brand + arrow), hindi plain na text
                     (critique 2026-10-25) */}
                 <span className="mt-2 flex items-center gap-1 text-sm font-semibold text-sky-700">
@@ -108,11 +109,15 @@ export default function MigrationPage() {
       </div>
 
       <Suspense fallback={<PageLoader label="Loading..." />}>
-        {mode === 'manual' && <LegacyTreatmentEntry initialPatient={returned?.patient ?? null} />}
+        {mode === 'manual' && <LegacyTreatmentEntry onPendingChange={setHasManualChanges} onBusyChange={setManualBusy} initialPatient={returned?.patient ?? null} />}
         {mode === 'bulk' && <BulkImportWizard />}
       </Suspense>
       {/* Walang placeholder na kahon kapag wala pang napili: inuulit lang
           nito ang dalawang card sa itaas (critique 2026-10-25) */}
+      {pendingMode && <Modal title="Switch migration method?" onClose={() => setPendingMode(null)}>
+        <p className="mb-4 text-slate-700">Your unsaved treatment rows will be discarded if you switch methods.</p>
+        <div className="flex gap-2"><button type="button" onClick={() => setPendingMode(null)} className="min-h-11 flex-1 rounded-md border border-slate-300 px-3">Keep editing</button><button type="button" onClick={() => { setMode(pendingMode); setPendingMode(null); setHasManualChanges(false) }} className="min-h-11 flex-1 rounded-md bg-red-600 px-3 text-white">Discard and switch</button></div>
+      </Modal>}
     </div>
   )
 }

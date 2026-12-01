@@ -68,6 +68,13 @@ const ACTION_LABELS = {
   VIEW_XRAY_INBOX: { label: 'Opened the X-ray inbox' },
   MARK_XRAY_REVIEWED: { label: 'Marked an X-ray as reviewed', plural: (n) => `Marked ${n} X-rays as reviewed` },
   MIGRATE_TREATMENT_HISTORY: { label: 'Encoded past treatments (migration)' },
+  VIEW_ACCOUNTS: { label: 'Viewed accounts' },
+  CREATE_ACCOUNT: { label: 'Created account' },
+  ACTIVATE_ACCOUNT: { label: 'Activated account' },
+  DEACTIVATE_ACCOUNT: { label: 'Deactivated account' },
+  RESET_ACCOUNT_PASSWORD: { label: 'Reset account password' },
+  MAINTAINER_PASSWORD_RESET: { label: 'Maintainer reset account password' },
+  UPDATE_OWN_CONTACT: { label: 'Updated own contact number' },
   CREATE_PATIENT_PORTAL_ACCOUNT: { label: 'Created patient portal account' },
   RESET_PATIENT_PORTAL_PASSWORD: { label: 'Reset patient portal password' },
   UPDATE_PORTAL_ACCOUNT_EMAIL: { label: 'Changed patient portal sign-in email' },
@@ -99,6 +106,8 @@ const CHART_CHANGE_LABELS = {
 }
 
 const DETAIL_FORMATTERS = {
+  accountName: (v) => `Account: ${v}`,
+  accountRole: (v) => `Role: ${v === 'admin' ? 'Administrator' : v}`,
   name: (v) => `Patient: ${v}`,
   count: (v) => `${v} patient${Number(v) === 1 ? '' : 's'}`,
   toothNumber: (v) => (v === 'ALL' ? 'All teeth' : `Tooth ${v}`),

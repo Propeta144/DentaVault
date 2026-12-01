@@ -24,7 +24,13 @@ export const getCurrentChart = asyncHandler(async (req, res) => {
   res.json({ entries })
 })
 
+export const getHistory = asyncHandler(async (req, res) => {
+  const patient = await assertPatientAccess(req, req.params.patientCode)
+  res.json({ history: await chartModel.getChartHistory(patient.id) })
+})
+
 export const getToothHistory = asyncHandler(async (req, res) => {
+  if (!validationResult(req).isEmpty()) throw new AppError('Invalid tooth number', 422)
   const patient = await assertPatientAccess(req, req.params.patientCode)
   const history = await chartModel.getToothHistory(patient.id, req.params.toothNumber)
   res.json({ history })

@@ -152,6 +152,7 @@ export default function AppLayout() {
   const [searchOpen, setSearchOpen] = useState(false)
   const [unreviewedCount, setUnreviewedCount] = useState(0)
   const isDentist = user?.role === 'dentist'
+  const isAdmin = user?.role === 'admin'
 
   // Re-check tuwing magbabago ang route: mura lang, at dahil dito nawawala
   // agad ang badge pagkabukas ng X-rays tab ng patient o "Mark reviewed".
@@ -175,7 +176,11 @@ export default function AppLayout() {
   }, [isDentist])
 
   // `short`: label sa bottom tab bar; `more`: nasa "More" sa phone/tablet
-  const navItems = isDentist
+  const navItems = isAdmin ? [
+    { to: '/accounts', label: 'Accounts', icon: Users },
+    { to: '/audit-log', label: 'Audit Log', icon: ScrollText },
+    { to: '/settings', label: 'Settings', icon: Settings },
+  ] : isDentist
     ? [
         { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
         { to: '/patients', label: 'Patients', icon: Users },

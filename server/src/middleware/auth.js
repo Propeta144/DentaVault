@@ -33,6 +33,9 @@ export async function authenticate(req, res, next) {
   if (!state || !state.isActive || state.patientDeleted) {
     return next(new AppError('Your session has ended. Please sign in again.', 401))
   }
+  if (req.user.role !== state.role || (state.role === 'patient' && Number(req.user.patientId) !== Number(state.patientId))) {
+    return next(new AppError('Your account permissions have changed. Please sign in again.', 401))
+  }
   // `reason`: para masabi ng client kung bakit (hal. nag-login sa ibang
   // device, #39). Dahilan lang, walang detalye ng ibang device.
   if (req.user.tv !== state.tokenVersion) {
@@ -47,7 +50,7 @@ export async function authenticate(req, res, next) {
   // lahat ng API maliban sa pagbasa ng sariling account, pagpalit ng
   // password, at pag-sign out. Server-side ito, kaya hindi malalampasan kahit
   // tawagin nang diretso ang API gamit ang temporary password.
-  if (req.user.mustChangePassword && !PASSWORD_CHANGE_ALLOWED.has(req.originalUrl.split('?')[0])) {
+  if ((state.mustChangePassword || req.user.mustChangePassword) && !PASSWORD_CHANGE_ALLOWED.has(req.originalUrl.split('?')[0])) {
     return next(new AppError('Please change your temporary password first', 403))
   }
   next()

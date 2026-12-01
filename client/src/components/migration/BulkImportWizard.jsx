@@ -36,7 +36,7 @@ const FIELD_LABELS = {
   tooth_number: 'Tooth number',
   treatment_notes: 'Treatment notes',
 }
-const TREATMENT_FIELDS = ['procedure_name', 'treatment_date', 'tooth_number', 'treatment_notes']
+const TREATMENT_FIELDS = ['procedure_name', 'treatment_date', 'tooth_number', 'treatment_surfaces', 'treatment_notes']
 
 function Stepper({ step }) {
   return (
@@ -165,8 +165,8 @@ export default function BulkImportWizard() {
 
   const missingRequired = preview ? preview.requiredFields.filter((f) => !mapping[f]) : []
   const mappedColumns = preview ? preview.fields.filter((f) => mapping[f]) : []
-  const infoFields = preview?.infoFields || []
-  const fieldLabel = (field) => FIELD_LABELS[field] || preview?.fieldLabels?.[field] || field
+  const infoFields = (preview?.infoFields || []).filter((field) => !(preview.patientRequiredFields || []).includes(field))
+  const fieldLabel = (field) => (field === 'treatment_surfaces' ? 'Treated surfaces (M, D, O, F, L)' : FIELD_LABELS[field]) || preview?.fieldLabels?.[field] || field
   const willAdd = check ? check.createdCount + check.treatmentsAddedCount : 0
 
   return (
@@ -235,16 +235,14 @@ export default function BulkImportWizard() {
             <p className="mb-1.5 font-semibold text-slate-700">Filling in the template</p>
             <ul className="list-disc space-y-1 pl-5">
               <li>
-                Columns marked <span className="font-semibold text-red-600">*</span> are required: First Name, Last Name,
-                Sex, and Date of Birth.
+                Match First Name, Last Name, and Date of Birth. New patients still need their required contact and health details; blank details can be reused only after a matching complete patient record is identified.
               </li>
               <li>
                 Write dates as MM/DD/YYYY (e.g. 03/14/1985). Dates that Excel changes on its own (such as 14/03/1985,
-                3/14/85, or 14-Mar-85) are also accepted. Leave a cell blank if you don't know it.
+                3/14/85, or 14-Mar-85) are also accepted. Leave only optional unanswered cells blank.
               </li>
               <li>
-                One row per patient. For past visits, add one row per visit and repeat the patient's name, sex, and date
-                of birth.
+                For past treatments, repeat only the patient's first name, last name, and birth date. Complete the patient details on their first new row; later blank details use that row or the matching existing record.
               </li>
             </ul>
             <details className="mt-2">
@@ -301,8 +299,8 @@ export default function BulkImportWizard() {
             { title: 'Patient information record (optional)', fields: infoFields },
             { title: 'Treatment history (optional, one row per past visit)', fields: TREATMENT_FIELDS },
           ].map((group) => (
-            <fieldset key={group.title}>
-              <legend className="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-500">{group.title}</legend>
+            <details key={group.title} open={group.title !== 'Patient information record (optional)'} className="rounded-lg border border-slate-200 p-3">
+              <summary className="mb-2 min-h-11 cursor-pointer py-2 text-sm font-semibold text-slate-700">{group.title}</summary>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {group.fields.map((field) => {
                   const required = preview.requiredFields.includes(field)
@@ -334,12 +332,12 @@ export default function BulkImportWizard() {
                   )
                 })}
               </div>
-            </fieldset>
+            </details>
           ))}
 
           {mapping.procedure_name && (
             <p className="rounded-md bg-slate-50 px-3 py-2 text-sm text-slate-600">
-              Procedure values must be one of: {PROCEDURES.map((p) => p.value).join(', ')}.
+              For surface procedures, enter M, D, O, F, or L separated by commas. Blank surfaces keep the procedure in Treatment History without a surface mark.
             </p>
           )}
 

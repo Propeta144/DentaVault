@@ -8,6 +8,9 @@ import { useAuth } from '../context/AuthContext'
 import { PROFILE_PATH, profileState } from '../utils/selectedPatient'
 import PageLoader from '../components/common/PageLoader'
 import Avatar from '../components/common/Avatar'
+import AccountContactForm from '../components/common/AccountContactForm'
+import AccountEditor from '../components/common/AccountEditor'
+import { bootstrapStatus } from '../services/accounts'
 import StatusBadge from '../components/common/StatusBadge'
 import ProfilePhotoButton from '../components/common/ProfilePhotoButton'
 
@@ -36,6 +39,14 @@ function Card({ icon: Icon, title, children }) {
 export default function SettingsPage() {
   const { user, updatePhotoVersion } = useAuth()
   const isDentist = user?.role === 'dentist'
+  const isAdmin = user?.role === 'admin'
+  const [canBootstrap, setCanBootstrap] = useState(false)
+  const [setupAdmin, setSetupAdmin] = useState(false)
+  useEffect(() => {
+    let active = true
+    if (isDentist) bootstrapStatus().then((available) => { if (active) setCanBootstrap(available) }).catch(() => {})
+    return () => { active = false }
+  }, [isDentist])
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
 
@@ -63,7 +74,7 @@ export default function SettingsPage() {
           Settings
         </h1>
         <p className="text-base text-slate-600">
-          {isDentist
+          {isAdmin ? 'Your account, contact information, and audit settings.' : isDentist
             ? 'Your account, X-rays from patients, and how long the audit log is kept.'
             : 'Your account and how to send X-rays to the clinic.'}
         </p>
@@ -121,7 +132,7 @@ export default function SettingsPage() {
                 <p className="truncate text-base font-semibold text-slate-900">{data.account.fullName}</p>
                 <p className="truncate text-sm text-slate-500">{data.account.email}</p>
                 <div className="mt-1">
-                  <StatusBadge variant={isDentist ? 'sky' : 'slate'}>{isDentist ? 'Dentist' : 'Patient'}</StatusBadge>
+                  <StatusBadge variant={isDentist ? 'sky' : 'slate'}>{isAdmin ? 'Administrator' : isDentist ? 'Dentist' : 'Patient'}</StatusBadge>
                 </div>
               </div>
             </div>
@@ -138,8 +149,13 @@ export default function SettingsPage() {
           </div>
         </Card>
 
+        <AccountContactForm account={data.account} onSaved={(contactNumber) => setData((previous) => ({ ...previous, account: { ...previous.account, contactNumber } }))} />
+        {isDentist && canBootstrap && <Card icon={ShieldCheck} title="Administrator setup">
+          <p className="mb-3 text-sm text-slate-600">Create the first administrator to manage all accounts and audit logs. Administrator accounts cannot edit clinical records.</p>
+          <button type="button" onClick={() => setSetupAdmin(true)} className="min-h-11 rounded-md bg-sky-600 px-4 font-medium text-white">Set up administrator</button>
+        </Card>}
         {/* #27: dito nag-a-upload ng X-ray ang patient (wala nang email, #32) */}
-        <Card icon={Upload} title="Uploading X-rays in the app">
+        {!isAdmin && <Card icon={Upload} title="Uploading X-rays in the app">
           <p className="text-base text-slate-600">
             {isDentist
               ? 'Patients upload X-rays from outside clinics in their own record (My Record → X-rays). The dentist sees them in the X-ray Inbox, and the patient can remove one until it has been reviewed.'
@@ -156,12 +172,12 @@ export default function SettingsPage() {
               Upload an X-ray
             </Link>
           )}
-        </Card>
+        </Card>}
 
-        {isDentist && data.retention && (
+        {(isDentist || isAdmin) && data.retention && (
           <Card icon={ShieldCheck} title="Data privacy (audit log)">
             <p className="text-base text-slate-600">
-              Every view and change is recorded in the audit log (RA 10173). Older entries are archived to a file, then
+              Recorded access and changes can be reviewed in the audit log. Older entries are archived to a file, then
               removed from the database:
             </p>
             <dl className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -187,6 +203,7 @@ export default function SettingsPage() {
           </Card>
         )}
       </div>
+      {setupAdmin && <AccountEditor mode="bootstrap" onClose={() => setSetupAdmin(false)} onSaved={() => { setSetupAdmin(false); setCanBootstrap(false) }} />}
     </div>
   )
 }

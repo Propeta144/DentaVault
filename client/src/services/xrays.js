@@ -26,8 +26,12 @@ export async function fetchXrayObjectUrl(xrayId) {
   return URL.createObjectURL(response.data)
 }
 
-export function saveAnnotations(xrayId, annotations) {
-  return api.put(`/xrays/${xrayId}/annotations`, { annotations }).then((r) => r.data.xray)
+export function saveAnnotations(xrayId, annotations, expectedVersion) {
+  return api.put(`/xrays/${xrayId}/annotations`, { annotations, expectedVersion }).then((r) => r.data.xray)
+}
+
+export function getAnnotationHistory(xrayId) {
+  return api.get(`/xrays/${xrayId}/annotation-history`).then((r) => r.data.revisions)
 }
 
 export function deleteXray(xrayId) {

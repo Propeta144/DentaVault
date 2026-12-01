@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { body } from 'express-validator'
+import { body, param } from 'express-validator'
 import * as chartController from '../controllers/chart.controller.js'
 import { authenticate } from '../middleware/auth.js'
 import { requireRole } from '../middleware/rbac.js'
@@ -13,7 +13,8 @@ router.use(authenticate)
 const SURFACES = ['mesial', 'distal', 'occlusal', 'facial', 'lingual', 'whole']
 
 router.get('/patients/:patientCode/chart', chartController.getCurrentChart)
-router.get('/patients/:patientCode/chart/:toothNumber/history', chartController.getToothHistory)
+router.get('/patients/:patientCode/chart/history', chartController.getHistory)
+router.get('/patients/:patientCode/chart/:toothNumber/history', param('toothNumber').custom(isValidToothNumber), chartController.getToothHistory)
 router.delete('/patients/:patientCode/chart/:entryId', requireRole('dentist'), chartController.deleteEntry)
 // Intraoral Examination (Periodontal, Occlusion, Appliances, TMD): para sa
 // buong bibig, hindi bawat ngipin

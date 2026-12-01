@@ -68,7 +68,7 @@ function UserCell({ log, inline = false }) {
     // hal. lumang Mailgun inbound email (bago ang #32), o ang retention job: walang logged-in user
     return <span className="italic text-slate-600">{log.user_id ? 'Former account' : 'System / no account'}</span>
   }
-  const role = log.user_role === 'patient' ? 'Patient' : null
+  const role = { patient: 'Patient', admin: 'Administrator', dentist: 'Dentist' }[log.user_role] || null
   if (inline) {
     return (
       <span className="text-slate-700">

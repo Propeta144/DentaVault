@@ -213,12 +213,12 @@ export const remove = asyncHandler(async (req, res) => {
 export const updateAnnotations = asyncHandler(async (req, res) => {
   assertValid(req)
   const xray = await xrayModel.findXrayById(req.params.id)
-  if (!xray) throw new AppError('X-ray not found', 404)
+  if (!xray || !await patientModel.findPatientById(xray.patient_id)) throw new AppError('X-ray not found', 404)
 
   // Dentist lang ang nag-a-annotate (clinical review), hindi yung patient.
-  const updated = await xrayModel.updateAnnotations(xray.id, req.body.annotations)
+  const updated = await xrayModel.updateAnnotations(xray.id, req.body.annotations, req.user.userId, req.body.expectedVersion)
 
-  await recordAuditLog({
+  if (!updated.annotations_unchanged) await recordAuditLog({
     userId: req.user.userId,
     action: 'ANNOTATE_XRAY',
     entityType: 'xray_image',
@@ -227,4 +227,10 @@ export const updateAnnotations = asyncHandler(async (req, res) => {
   })
 
   res.json({ xray: updated })
+})
+
+export const annotationHistory = asyncHandler(async (req, res) => {
+  const xray = await xrayModel.findXrayById(req.params.id)
+  if (!xray || !await patientModel.findPatientById(xray.patient_id)) throw new AppError('X-ray not found', 404)
+  res.json({ revisions: await xrayModel.annotationRevisions(xray.id) })
 })

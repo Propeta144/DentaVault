@@ -81,7 +81,7 @@ export function ImportDetails({ result, dryRun, show = ['errors', 'created', 'tr
         <Group icon={AlertTriangle} tone="amber" title="Already on file (skipped)">
           {result.duplicates.map((d) => (
             <li key={d.row}>
-              Row {d.row}: {d.name}
+              Row {d.row}: {d.name}{d.reason ? ` · ${d.reason}` : ''}
             </li>
           ))}
         </Group>

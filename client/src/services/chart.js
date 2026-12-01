@@ -24,3 +24,7 @@ export function getIntraoralExam(patientCode) {
 export function saveIntraoralExam(patientCode, findings) {
   return api.put(`/patients/${patientCode}/intraoral`, findings).then((r) => r.data.exam)
 }
+
+export function getChartHistory(patientId) {
+  return api.get(`/patients/${patientId}/chart/history`).then((r) => r.data.history)
+}

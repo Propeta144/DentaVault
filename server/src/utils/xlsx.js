@@ -137,5 +137,21 @@ export async function buildXlsxTemplate(columns) {
     })
   })
 
+  const guide = workbook.addWorksheet('Instructions')
+  guide.getColumn(1).width = 100
+  for (const tip of [
+    'DentaVault import guide',
+    'Use Manual Entry in Migration if you are reading directly from a paper folder. A spreadsheet is optional.',
+    'In Patients, use one row per treatment. Repeat First Name, Last Name, and Date of Birth to identify the same patient.',
+    'For a new patient, complete their required details on the first row. Later blank details reuse that row or the matching existing record.',
+    'Existing patient profiles are not overwritten by this import. If two patients share the same name and birth date, use Manual Entry.',
+    'For fillings, sealants, and inlays, use Treatment surfaces: M,D,O,F,L (or full surface names). Separate several surfaces with commas.',
+    'Blank surfaces retain a procedure in Treatment History without drawing a surface mark. Never guess a surface that is missing from the paper record.',
+    'Dates must be real dates and cannot be in the future. Leave optional unanswered fields blank; use None for no known allergies.',
+    'Already recorded exact visits are skipped. Review the validation results before importing.',
+    'Only the first sheet is imported. Keep this Instructions sheet after Patients.',
+  ]) guide.addRow([tip])
+  guide.getRow(1).font = { bold: true }
+  guide.eachRow((row) => { row.alignment = { wrapText: true, vertical: 'top' }; row.height = 35 })
   return Buffer.from(await workbook.xlsx.writeBuffer())
 }

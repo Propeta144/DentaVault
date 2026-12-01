@@ -77,3 +77,7 @@ export function resetPortalAccountPassword(patientId, payload) {
 export function addTreatmentsBatch(patientId, treatments) {
   return api.post(`/patients/${patientId}/treatments/batch`, { treatments }).then((r) => r.data.treatments)
 }
+
+export function addVisitTreatments(patientId, treatments) {
+  return api.post(`/patients/${patientId}/treatments/visit`, { treatments }).then((r) => r.data.treatments)
+}

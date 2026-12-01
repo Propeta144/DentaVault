@@ -1,17 +1,19 @@
 import { useEffect, useId, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Search, Plus, Trash2, UserPlus, Check, ArrowRight, RotateCcw, X } from 'lucide-react'
+import { Search, Plus, Trash2, UserPlus, Check, ArrowRight, RotateCcw, X, Copy } from 'lucide-react'
 import { listPatients, addTreatmentsBatch } from '../../services/patients'
 import { useToast } from '../../context/ToastContext'
-import { PROCEDURES, PROCEDURE_CATEGORIES, ALL_TEETH, TOOTH_SELECT_GROUPS, isWholeMouthProcedure } from '../../constants/dental'
+import { PROCEDURES, PROCEDURE_CATEGORIES, ALL_TEETH, TOOTH_SELECT_GROUPS, isWholeMouthProcedure, PROCEDURE_CHART, SURFACES } from '../../constants/dental'
 import { FIELD_LIMITS } from '../../constants/fieldLimits'
 import { PROFILE_PATH, profileState } from '../../utils/selectedPatient'
 import { listName } from '../../utils/patientName'
 import { calculateAge, formatDate, todayISO } from '../../utils/formatDate'
+import useDiscardGuard from '../../hooks/useDiscardGuard'
+import DiscardChangesBar from '../common/DiscardChangesBar'
 import Avatar from '../common/Avatar'
 
 let nextKey = 1
-const emptyRow = () => ({ key: nextKey++, treatmentDate: '', procedureName: '', toothNumber: '', notes: '' })
+const emptyRow = () => ({ key: nextKey++, treatmentDate: '', procedureName: '', toothNumber: '', surfaces: [], notes: '' })
 
 const inputClass = (hasError) =>
   `w-full rounded-md border bg-white px-3 py-2.5 text-base text-slate-900 focus:outline-none focus:ring-2 disabled:bg-slate-100 disabled:text-slate-500 ${
@@ -32,8 +34,9 @@ function PatientPicker({ onPick }) {
     }
     let cancelled = false
     setLoading(true)
+    setResults([])
     const t = setTimeout(() => {
-      listPatients({ search: trimmed, limit: 8 })
+      listPatients({ search: trimmed, searchMode: 'name_prefix', limit: 8 })
         .then((d) => !cancelled && setResults(d.patients))
         .catch(() => !cancelled && setResults([]))
         .finally(() => !cancelled && setLoading(false))
@@ -55,7 +58,7 @@ function PatientPicker({ onPick }) {
           id={searchId}
           type="search"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => { setQuery(e.target.value); setResults([]); setLoading(Boolean(e.target.value.trim())) }}
           placeholder="Search by name..."
           autoComplete="off"
           className={`${inputClass(false)} pl-9`}
@@ -67,7 +70,7 @@ function PatientPicker({ onPick }) {
           {!loading && results.length === 0 && (
             <li className="px-4 py-3 text-sm text-slate-600">No patient with that name yet. Register them below.</li>
           )}
-          {results.map((p) => (
+          {!loading && results.map((p) => (
             <li key={p.patient_code}>
               <button
                 type="button"
@@ -107,7 +110,7 @@ function PatientPicker({ onPick }) {
 }
 
 // initialPatient: galing sa Register (returnTo), napili na agad
-export default function LegacyTreatmentEntry({ initialPatient = null }) {
+export default function LegacyTreatmentEntry({ initialPatient = null, onPendingChange, onBusyChange }) {
   const { showToast } = useToast()
   const baseId = useId()
   const [patient, setPatient] = useState(initialPatient)
@@ -117,15 +120,27 @@ export default function LegacyTreatmentEntry({ initialPatient = null }) {
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(null) // bilang ng na-save
 
+  const guard = useDiscardGuard(startOver, { warnOnUnload: true })
+  const { setDirty } = guard
+  useEffect(() => {
+    const dirty = Boolean(patient && saved === null && rows.some((row) => row.treatmentDate || row.procedureName || row.toothNumber || row.notes || row.surfaces.length))
+    setDirty(dirty)
+    onPendingChange?.(dirty)
+  }, [patient, saved, rows, setDirty, onPendingChange])
+  useEffect(() => { onBusyChange?.(saving) }, [saving, onBusyChange])
+  useEffect(() => () => { onPendingChange?.(false); onBusyChange?.(false) }, [onPendingChange, onBusyChange])
+
   function updateRow(key, patch) {
     setRows((prev) =>
       prev.map((r) => {
         if (r.key !== key) return r
         const next = { ...r, ...patch }
         if ('procedureName' in patch) {
+          if (PROCEDURE_CHART[patch.procedureName]?.scope !== 'surface') next.surfaces = []
           if (isWholeMouthProcedure(patch.procedureName)) next.toothNumber = ALL_TEETH
           else if (r.toothNumber === ALL_TEETH) next.toothNumber = ''
         }
+        if (next.toothNumber === ALL_TEETH) next.surfaces = []
         return next
       }),
     )
@@ -141,6 +156,9 @@ export default function LegacyTreatmentEntry({ initialPatient = null }) {
       else if (r.treatmentDate > today) e.treatmentDate = 'Cannot be in the future'
       if (!r.procedureName) e.procedureName = 'Choose a procedure'
       if (!r.toothNumber) e.toothNumber = 'Choose a tooth'
+      if (PROCEDURE_CHART[r.procedureName]?.scope === 'surface' && r.toothNumber !== ALL_TEETH && !r.surfaces.length) e.surfaces = 'Select the treated surfaces'
+      const duplicate = rows.findIndex((other) => other.key !== r.key && other.treatmentDate === r.treatmentDate && other.procedureName === r.procedureName && other.toothNumber === r.toothNumber && [...other.surfaces].sort().join() === [...r.surfaces].sort().join() && other.notes.trim() === r.notes.trim())
+      if (duplicate >= 0) e.duplicate = `This visit duplicates row ${duplicate + 1}. Change its details or remove it.`
       if (Object.keys(e).length) next[r.key] = e
     }
     return next
@@ -148,6 +166,7 @@ export default function LegacyTreatmentEntry({ initialPatient = null }) {
 
   async function handleSave(e) {
     e.preventDefault()
+    if (saving) return
     setServerError('')
     const next = validate()
     setErrors(next)
@@ -156,10 +175,11 @@ export default function LegacyTreatmentEntry({ initialPatient = null }) {
     try {
       const saved = await addTreatmentsBatch(
         patient.patient_code,
-        rows.map(({ treatmentDate, procedureName, toothNumber, notes }) => ({
+        rows.map(({ treatmentDate, procedureName, toothNumber, notes, surfaces }) => ({
           treatmentDate,
           procedureName,
           toothNumber,
+          surfaces,
           notes,
         })),
       )
@@ -186,7 +206,7 @@ export default function LegacyTreatmentEntry({ initialPatient = null }) {
     <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
       <h2 className="mb-1 text-lg font-semibold text-slate-900">Manual Entry</h2>
       <p className="mb-5 text-base text-slate-500">
-        Encode past visits from a paper record. Add one row per visit, oldest or newest first.
+        Encode directly from the paper record—no spreadsheet needed. Select the patient once, then add their past treatments.
       </p>
 
       {!patient && <PatientPicker onPick={setPatient} />}
@@ -201,7 +221,8 @@ export default function LegacyTreatmentEntry({ initialPatient = null }) {
             </div>
             <button
               type="button"
-              onClick={() => setPatient(null)}
+              onClick={guard.requestClose}
+              disabled={saving}
               className="inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-sky-700"
             >
               <X className="h-4 w-4" />
@@ -209,25 +230,27 @@ export default function LegacyTreatmentEntry({ initialPatient = null }) {
             </button>
           </div>
 
+          {guard.confirming && <DiscardChangesBar guard={guard} />}
           {serverError && (
             <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-base text-red-700" role="alert">
               {serverError}
             </div>
           )}
 
-          <ol className="space-y-3">
+          <fieldset disabled={saving} className="space-y-3"><legend className="sr-only">Past treatment rows</legend><ol className="space-y-3">
             {rows.map((r, i) => {
               const e = errors[r.key] || {}
               const id = (f) => `${baseId}-${r.key}-${f}`
               return (
                 <li key={r.key} className="rounded-lg border border-slate-200 p-3">
                   <div className="mb-2 flex items-center justify-between">
-                    <span className="text-sm font-semibold text-slate-500">Visit {i + 1}</span>
+                    <span className="text-sm font-semibold text-slate-500">Treatment {i + 1}</span>
+                    <button type="button" disabled={saving || rows.length >= 50} onClick={() => setRows((previous) => [...previous, { ...r, surfaces: [...r.surfaces], key: nextKey++ }])} className="ml-auto mr-1 flex min-h-11 items-center gap-1.5 rounded-md px-3 text-sm text-sky-700 hover:bg-sky-50 disabled:opacity-40"><Copy className="h-4 w-4" />Copy row</button>
                     {rows.length > 1 && (
                       <button
                         type="button"
                         onClick={() => setRows((prev) => prev.filter((x) => x.key !== r.key))}
-                        aria-label={`Remove visit ${i + 1}`}
+                        aria-label={`Remove treatment ${i + 1}`}
                         className="flex h-11 w-11 items-center justify-center rounded-md text-slate-500 hover:bg-red-50 hover:text-red-700"
                       >
                         <Trash2 className="h-4 w-4" />
@@ -312,19 +335,21 @@ export default function LegacyTreatmentEntry({ initialPatient = null }) {
                       />
                     </div>
                   </div>
+                  {PROCEDURE_CHART[r.procedureName]?.scope === 'surface' && r.toothNumber && r.toothNumber !== ALL_TEETH && <fieldset className="mt-3"><legend className="mb-1 text-sm font-medium">Treated surfaces <span className="text-red-600">*</span></legend><div className="flex flex-wrap gap-2">{SURFACES.filter((surface) => surface.code !== 'whole').map((surface) => <label key={surface.code} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md border border-slate-200 px-3 text-sm"><input type="checkbox" checked={r.surfaces.includes(surface.code)} onChange={(ev) => updateRow(r.key, { surfaces: ev.target.checked ? [...r.surfaces, surface.code] : r.surfaces.filter((s) => s !== surface.code) })} />{surface.label}</label>)}</div>{e.surfaces && <p className="mt-1 text-sm text-red-700">{e.surfaces}</p>}</fieldset>}
+                  {e.duplicate && <p role="alert" className="mt-2 text-sm text-red-700">{e.duplicate}</p>}
                 </li>
               )
             })}
-          </ol>
+          </ol></fieldset>
 
           <button
             type="button"
-            onClick={() => setRows((prev) => [...prev, emptyRow()])}
+            onClick={() => setRows((prev) => [...prev, { ...emptyRow(), treatmentDate: prev.at(-1)?.treatmentDate || '' }])}
             disabled={rows.length >= 50}
             className="flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-dashed border-slate-300 px-4 text-base font-medium text-slate-600 transition-colors hover:border-sky-400 hover:bg-sky-50 hover:text-sky-700 disabled:opacity-50"
           >
             <Plus className="h-4 w-4" />
-            Add another visit
+            Add row (keep last date)
           </button>
 
           <div className="flex justify-end border-t border-slate-200 pt-4">
@@ -333,7 +358,7 @@ export default function LegacyTreatmentEntry({ initialPatient = null }) {
               disabled={saving}
               className="flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-sky-600 px-4 text-base font-semibold text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
             >
-              {saving ? 'Saving...' : `Save ${rows.length} visit${rows.length === 1 ? '' : 's'}`}
+              {saving ? 'Saving...' : `Save ${rows.length} treatment${rows.length === 1 ? '' : 's'}`}
             </button>
           </div>
         </form>

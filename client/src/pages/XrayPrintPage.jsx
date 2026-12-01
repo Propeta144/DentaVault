@@ -83,6 +83,10 @@ export default function XrayPrintPage() {
         )}
       </div>
 
+      {xray.annotations_updated_at && <p className="mb-3 text-xs text-slate-600">
+        Annotations last saved {formatDateTime(xray.annotations_updated_at)} by {xray.annotations_updated_by_name || 'Recorded user'}
+      </p>}
+
       <div className="relative mx-auto inline-block max-w-full">
         <img
           ref={imgRef}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { usePrintState } from '../utils/selectedPatient'
 import { getPatient } from '../services/patients'
-import { getCurrentChart } from '../services/chart'
+import { getCurrentChart, getChartHistory, getIntraoralExam } from '../services/chart'
 import Chart3DSnapshots from '../components/chart/Chart3DSnapshots'
 import PageLoader from '../components/common/PageLoader'
 import PrintHeader from '../components/common/PrintHeader'
@@ -31,14 +31,18 @@ export default function Chart3DPrintPage() {
   const [patient, setPatient] = useState(null)
   const [entries, setEntries] = useState(null)
   const [shots, setShots] = useState(null)
+  const [exam, setExam] = useState(undefined)
+  const [history, setHistory] = useState(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
     if (!id) return
-    Promise.all([getPatient(id), getCurrentChart(id)])
-      .then(([p, e]) => {
+    Promise.all([getPatient(id), getCurrentChart(id), getChartHistory(id), getIntraoralExam(id)])
+      .then(([p, e, h, intraoral]) => {
         setPatient(p)
         setEntries(e)
+        setHistory(h)
+        setExam(intraoral)
       })
       .catch((err) => setError(err.response?.data?.error || 'Failed to load patient'))
   }, [id])
@@ -49,14 +53,14 @@ export default function Chart3DPrintPage() {
 
   if (!id) return <p className="p-6 text-slate-500">Open this page from the patient profile's Print button.</p>
   if (error) return <p className="p-6 text-red-600">{error}</p>
-  if (!patient || !entries) return <PageLoader fullScreen />
+  if (!patient || !entries || !history || exam === undefined) return <PageLoader fullScreen />
 
   const byKey = Object.fromEntries((shots || []).map((s) => [s.key, s]))
   const dentition = isDentition(printState?.dentition) ? printState.dentition : defaultDentition(patient.date_of_birth, entries)
   const ready = Boolean(shots)
 
   return (
-    <div className="mx-auto max-w-3xl bg-white p-8 text-slate-900">
+    <div className="mx-auto max-w-3xl bg-white p-8 text-slate-900 print:p-0">
       <div className="mb-4 flex items-center justify-between print:hidden">
         <span className="text-sm text-slate-500">Print preview</span>
         <button
@@ -111,11 +115,11 @@ export default function Chart3DPrintPage() {
         <ConditionLegend expanded />
       </div>
 
-      <IntraoralExam patientId={id} printMode />
+      <IntraoralExam patientId={id} printMode printExam={exam} />
 
-      <ChartFindings entries={dentitionEntries(entries, dentition)} />
+      <ChartFindings entries={dentitionEntries(history, dentition)} />
 
-      <p className="mt-8 text-xs text-slate-400">
+      <p className="mt-8 text-xs text-slate-400 print:mt-4">
         Generated {formatDateTime(new Date())} · DentaVault
       </p>
     </div>

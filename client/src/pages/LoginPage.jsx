@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useLocation } from 'react-router-dom'
-import { ArrowLeft, Eye, EyeOff, Lock, Mail, Loader2 } from 'lucide-react'
+import { useNavigate, useLocation } from 'react-router-dom'
+import { Eye, EyeOff, Lock, Mail, Loader2 } from 'lucide-react'
 import AuthBrandPanel from '../components/common/AuthBrandPanel'
 import logoUrl from '../assets/brand/teodosio-rufin-logo.png'
 import { useAuth } from '../context/AuthContext'
@@ -56,14 +56,6 @@ export default function LoginPage() {
       {/* Form */}
       <main className="flex flex-1 items-center justify-center p-6 sm:p-10">
         <div className="w-full max-w-sm">
-          {/* Pabalik sa Welcome page ("/") */}
-          <Link
-            to="/"
-            className="-ml-3 mb-4 inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-sky-700"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            Back
-          </Link>
           <img
             src={logoUrl}
             alt="Teodosio-Rufin Dental Clinic"
@@ -167,7 +159,8 @@ export default function LoginPage() {
               <span className="font-medium text-slate-600">Forgot your password?</span>
             </p>
             <p>Patients: Contact the clinic for a temporary password.</p>
-            <p>Dentist: Contact the authorized technical maintainer for account recovery.</p>
+            <p>Dentist: Contact the clinic administrator for account recovery.</p>
+            <p>Administrator: Contact the authorized technical maintainer for account recovery.</p>
             <p className="text-slate-500">To change a password you know, sign in and open your account menu.</p>
           </div>
         </div>

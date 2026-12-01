@@ -12,7 +12,7 @@ import AppError from '../utils/AppError.js'
 // nandiyan pa rin sa database at lumalabas sa "Show sign-ins and page views"
 // o kapag pinili mismo sa Action filter. Ang LOGIN_FAILED at pagpalit ng
 // password ay hindi kasama rito (seguridad).
-const ROUTINE_ACTIONS = ['VIEW_DASHBOARD', 'VIEW_AUDIT_LOG', 'VIEW_XRAY_INBOX', 'LOGIN_SUCCESS', 'LOGOUT']
+const ROUTINE_ACTIONS = ['VIEW_DASHBOARD', 'VIEW_AUDIT_LOG', 'VIEW_XRAY_INBOX', 'VIEW_ACCOUNTS', 'LOGIN_SUCCESS', 'LOGOUT']
 
 export const list = asyncHandler(async (req, res) => {
   const page = queryInt(req.query.page, { min: 1, max: 100000, fallback: 1 })

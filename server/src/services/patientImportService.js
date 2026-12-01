@@ -1,3 +1,6 @@
+import pool from '../config/db.js'
+import { chartPlanFor, normalizeSurfaces, PROCEDURE_CHART } from '../utils/treatmentChart.js'
+import { chartInputProblem } from '../utils/chartInput.js'
 import { parse as parseCsv } from 'csv-parse/sync'
 import * as patientModel from '../models/patientModel.js'
 import * as treatmentModel from '../models/treatmentModel.js'
@@ -7,11 +10,11 @@ import { EXTRA_PATIENT_FIELDS, parseYesNo } from '../utils/patientFields.js'
 import { readXlsx, isXlsxBuffer, isLegacyXlsBuffer } from '../utils/xlsx.js'
 import { relationshipErrors } from '../utils/emergencyRelationship.js'
 
-const REQUIRED_COLUMNS = ['first_name', 'last_name', 'sex', 'date_of_birth', 'contact_number', 'address', 'emergency_contact_name', 'emergency_contact_relationship', 'emergency_contact_phone']
+const REQUIRED_COLUMNS = ['first_name', 'last_name', 'sex', 'date_of_birth', 'contact_number', 'address', 'emergency_contact_name', 'emergency_contact_relationship', 'emergency_contact_phone', 'allergies']
+const IDENTITY_COLUMNS = ['first_name', 'last_name', 'date_of_birth']
 const OPTIONAL_COLUMNS = [
   'email',
   'medical_history',
-  'allergies',
 ]
 
 // Optional per-row treatment columns. The sheet is "long format" — a
@@ -20,7 +23,7 @@ const OPTIONAL_COLUMNS = [
 // come in through the same single file instead of needing a second import
 // or manual re-entry per patient afterward. A row with no procedure_name
 // is treated as patient-info-only.
-const TREATMENT_COLUMNS = ['procedure_name', 'treatment_date', 'tooth_number', 'treatment_notes']
+const TREATMENT_COLUMNS = ['procedure_name', 'treatment_date', 'tooth_number', 'treatment_surfaces', 'treatment_notes']
 
 // Patient Information Record (migration 015): optional din. Ang column name
 // sa file = DB column (hal. "middle_name"), o ang label (hal. "Middle name").
@@ -162,6 +165,7 @@ const HEADER_ALIASES = {
   treatment_date: ['treatmentdate', 'visitdate', 'dateoftreatment', 'dateofvisit'],
   tooth_number: ['toothnumber', 'tooth', 'toothno'],
   treatment_notes: ['treatmentnotes', 'notes', 'remarks'],
+  treatment_surfaces: ['treatmentsurfaces', 'surfaces', 'surface', 'toothsurfaces'],
   // Patient Information Record: dagdag sa column name at label (awtomatiko)
   middle_name: ['middlename', 'mname', 'middle', 'middleinitial', 'mi', 'gitnangpangalan'],
   occupation: ['occupation', 'trabaho', 'work', 'job'],
@@ -213,7 +217,7 @@ function resolveMapping(headers, mapping) {
     }
     resolved[field] = header
   }
-  const missing = REQUIRED_COLUMNS.filter((f) => !resolved[f])
+  const missing = IDENTITY_COLUMNS.filter((f) => !resolved[f])
   if (missing.length > 0) {
     throw new AppError(`Choose which column holds: ${missing.join(', ')}`, 422)
   }
@@ -238,7 +242,8 @@ export async function previewImport(buffer, originalname) {
     sampleRows: rows.slice(0, 5),
     suggestedMapping: suggestMapping(headers),
     fields: IMPORT_FIELDS,
-    requiredFields: REQUIRED_COLUMNS,
+    requiredFields: IDENTITY_COLUMNS,
+    patientRequiredFields: REQUIRED_COLUMNS,
     // Para sa Map Columns step: hiwalay na grupo at label ng mga bagong field
     infoFields: INFO_COLUMNS,
     fieldLabels: Object.fromEntries(EXTRA_PATIENT_FIELDS.map((f) => [f.column, f.label])),
@@ -487,12 +492,18 @@ function validateAndNormalizeTreatmentRow(raw, { dayFirst } = {}) {
     }
   }
 
+  const aliases = { m: 'mesial', d: 'distal', o: 'occlusal', i: 'occlusal', f: 'facial', b: 'facial', l: 'lingual', p: 'lingual' }
+  const tokens = String(raw.treatment_surfaces || '').toLowerCase().split(/[,;\s]+/).filter(Boolean)
+  const surfaces = [...new Set(tokens.map((token) => aliases[token] || token))]
+  if (surfaces.some((surface) => !['mesial', 'distal', 'occlusal', 'facial', 'lingual'].includes(surface))) errors.push('treatment_surfaces must be M, D, O, F, L or full surface names, separated by commas')
+  if (surfaces.length && (!toothNumber || toothNumber === 'ALL' || PROCEDURE_CHART[procedure?.value]?.scope !== 'surface')) errors.push('treatment_surfaces requires a surface-specific procedure on one tooth')
   if (errors.length > 0) return { hasTreatment: true, errors }
 
   return {
     hasTreatment: true,
     data: {
       procedureName: procedure.value,
+      surfaces: normalizeSurfaces(surfaces),
       treatmentDate,
       toothNumber,
       notes: raw.treatment_notes ? String(raw.treatment_notes).trim() : null,
@@ -517,6 +528,7 @@ export async function importPatients(buffer, originalname, importedByUserId, { m
   if (fileRows.length === 0) {
     throw new AppError('The file has no rows to import', 422)
   }
+  if (fileRows.length > 20000) throw new AppError('Import at most 20,000 rows per file.', 422)
   // Walang mapping (lumang client / direktang API call) = auto-match
   const rawRows = applyMapping(fileRows, resolveMapping(headers, mapping || suggestMapping(headers)))
 
@@ -528,59 +540,82 @@ export async function importPatients(buffer, originalname, importedByUserId, { m
   // makilala pa rin ang paulit-ulit na patient sa parehong file (long
   // format), tinatandaan dito ang mga "magiging bago" na patient.
   const plannedNew = new Set()
-  // DD/MM ba ang buong column? (tingnan detectDayFirst)
+  const profileSources = new Map()
+  const seenVisits = new Set()
+  const plannedCharts = new Map()
   const dayFirst = {
     date_of_birth: detectDayFirst(rawRows.map((r) => r.date_of_birth)),
     treatment_date: detectDayFirst(rawRows.map((r) => r.treatment_date)),
   }
 
   for (let i = 0; i < rawRows.length; i++) {
-    const rowNumber = i + 2 // +1 para sa 0-index, +1 para sa header row
-    const raw = rawRows[i]
-    const { data: patientData, errors: patientErrors } = validateAndNormalizeRow(raw, { dayFirst })
-    const treatmentResult = validateAndNormalizeTreatmentRow(raw, { dayFirst })
-
-    const errors = [...(patientErrors || []), ...(treatmentResult.errors || [])]
-    if (errors.length > 0) {
-      rowErrors.push({ row: rowNumber, errors })
-      continue
-    }
-
-    const key = `${patientData.firstName}|${patientData.lastName}|${patientData.dateOfBirth}`.toLowerCase()
-    let patient = await patientModel.findPatientByNameAndDob(
-      patientData.firstName,
-      patientData.lastName,
-      patientData.dateOfBirth,
-    )
-    const isNewPatient = !patient && !plannedNew.has(key)
-    if (isNewPatient) {
-      if (dryRun) plannedNew.add(key)
-      else patient = await patientModel.createPatient(patientData)
-    }
-
-    const name = `${patientData.firstName} ${patientData.lastName}`
-    let treatmentProcedure = null
-    if (treatmentResult.hasTreatment) {
-      treatmentProcedure = treatmentResult.data.procedureName
-      if (!dryRun) {
-        await treatmentModel.createTreatment({
-          patientId: patient.id,
-          procedureName: treatmentResult.data.procedureName,
-          toothNumber: treatmentResult.data.toothNumber,
-          notes: treatmentResult.data.notes,
-          treatmentDate: treatmentResult.data.treatmentDate,
-          createdBy: importedByUserId,
-        })
+    const rowNumber = i + 2
+    const raw = { ...rawRows[i] }
+    let conn
+    try {
+      const first = String(raw.first_name || '').trim(), last = String(raw.last_name || '').trim()
+      const dob = normalizeDate(raw.date_of_birth, { dayFirst: dayFirst.date_of_birth })
+      const key = dob ? `${first}|${last}|${dob}`.toLowerCase() : null
+      let patient = first && last && dob ? await patientModel.findPatientByNameAndDob(first, last, dob) : null
+      const source = profileSources.get(key) || patient
+      if (source) {
+        for (const column of [...REQUIRED_COLUMNS, ...OPTIONAL_COLUMNS, ...INFO_COLUMNS]) {
+          if (!String(raw[column] ?? '').trim() && source[column] !== null && source[column] !== undefined) raw[column] = source[column]
+        }
       }
-    }
-
-    if (isNewPatient) {
-      created.push({ row: rowNumber, name, treatmentAdded: Boolean(treatmentProcedure) })
-    } else if (treatmentProcedure) {
-      treatmentsAdded.push({ row: rowNumber, name, procedureName: treatmentProcedure })
-    } else {
-      duplicates.push({ row: rowNumber, name })
-    }
+      const { data: patientData, errors: patientErrors } = validateAndNormalizeRow(raw, { dayFirst })
+      const treatmentResult = validateAndNormalizeTreatmentRow(raw, { dayFirst })
+      const errors = [...(patientErrors || []), ...(treatmentResult.errors || [])]
+      if (patient && patientData && patient.sex !== patientData.sex) errors.push('Sex does not match the existing patient. Check the patient identity.')
+      if (errors.length) { rowErrors.push({ row: rowNumber, errors }); continue }
+      let isNewPatient = !patient && !plannedNew.has(key)
+      const name = `${patientData.firstName} ${patientData.lastName}`
+      const visit = treatmentResult.hasTreatment ? treatmentResult.data : null
+      const visitKey = visit ? JSON.stringify([key, visit.procedureName, visit.treatmentDate, visit.toothNumber || '', visit.surfaces.join(','), visit.notes || '']) : null
+      if (visit && (seenVisits.has(visitKey) || (patient && await treatmentModel.findDuplicateTreatment(patient.id, visit)))) {
+        duplicates.push({ row: rowNumber, name, reason: 'This exact visit is already recorded.' }); continue
+      }
+      const plan = visit && chartPlanFor(visit)
+      if (dryRun && plan) {
+        if (!plannedCharts.has(key)) {
+          const [history] = patient ? await pool.execute(`SELECT id, tooth_number, surface, condition_code, recorded_at, is_cleared
+            FROM chart_entries WHERE patient_id = :id ORDER BY recorded_at DESC, id DESC`, { id: patient.id }) : [[]]
+          plannedCharts.set(key, history)
+        }
+        const time = visit.treatmentDate === clinicToday() ? new Date() : new Date(`${visit.treatmentDate}T12:00:00`)
+        const cutoff = new Date(`${visit.treatmentDate}T23:59:59.999`)
+        const history = plannedCharts.get(key).filter((entry) => entry.tooth_number === plan.toothNumber && new Date(entry.recorded_at) <= cutoff)
+          .sort((a, b) => new Date(b.recorded_at) - new Date(a.recorded_at) || b.id - a.id)
+        const problem = chartInputProblem(history, { conditionCode: plan.conditionCode, surfaces: plan.surfaces })
+        if (problem) { rowErrors.push({ row: rowNumber, errors: [problem] }); continue }
+        const surfaces = plan.surfaces.includes('whole') ? ['whole', 'mesial', 'distal', 'occlusal', 'facial', 'lingual'] : plan.surfaces
+        for (const surface of surfaces) plannedCharts.get(key).push({ id: 1000000000 + i, tooth_number: plan.toothNumber, surface,
+          condition_code: plan.conditionCode, recorded_at: time, is_cleared: 0 })
+      }
+      if (!dryRun) {
+        conn = await pool.getConnection()
+        await conn.beginTransaction()
+        // The new profile and this row's treatment commit or roll back together.
+        patient = await patientModel.findPatientByNameAndDob(first, last, dob, { conn })
+        isNewPatient = !patient
+        if (!patient) patient = await patientModel.createPatient(patientData, { conn })
+        if (visit) await treatmentModel.createTreatment({ ...visit, patientId: patient.id, createdBy: importedByUserId, rejectDuplicate: true }, { conn })
+        await conn.commit()
+      }
+      plannedNew.add(key)
+      profileSources.set(key, raw)
+      if (visitKey) seenVisits.add(visitKey)
+      if (isNewPatient) created.push({ row: rowNumber, name, treatmentAdded: Boolean(visit) })
+      else if (visit) treatmentsAdded.push({ row: rowNumber, name, procedureName: visit.procedureName })
+      else duplicates.push({ row: rowNumber, name })
+    } catch (error) {
+      if (conn) await conn.rollback()
+      if (error.extra?.duplicateTreatment) duplicates.push({ row: rowNumber, name: `${raw.first_name} ${raw.last_name}`, reason: error.message })
+      else {
+        if (!error.status) console.error('Import row failed:', error.code || 'unexpected error')
+        rowErrors.push({ row: rowNumber, errors: [error.status ? error.message : 'Could not save this row. Check its details and try again.'] })
+      }
+    } finally { conn?.release() }
   }
 
   return {

@@ -1,4 +1,5 @@
 import pool from '../config/db.js'
+import { assertChartInput } from '../utils/chartInput.js'
 import AppError from '../utils/AppError.js'
 import { withChartMutation } from '../services/chartMutationService.js'
 import { WHOLE_TOOTH_CONDITIONS } from '../utils/validators.js'
@@ -37,23 +38,38 @@ export async function getCurrentChart(patientId) {
   return rows.map(parseStrokeData)
 }
 
-export async function getToothHistory(patientId, toothNumber) {
+export async function getChartHistory(patientId, toothNumber = null) {
   const [rows] = await pool.execute(
-    `SELECT ce.*, u.full_name AS dentist_name
-     FROM chart_entries ce
-     JOIN users u ON u.id = ce.recorded_by
-     WHERE ce.patient_id = :patientId AND ce.tooth_number = :toothNumber
-     ORDER BY ce.recorded_at DESC, ce.id DESC`,
+    `SELECT h.*, u.full_name AS dentist_name, editor.full_name AS changed_by_name FROM (
+       SELECT ce.id, ce.patient_id, ce.tooth_number, ce.surface, ce.condition_code, ce.notes,
+         ce.recorded_by, ce.recorded_at, ce.entered_at, ce.is_cleared, NULL AS revision_id,
+         'recorded' AS history_action, NULL AS changed_at, NULL AS changed_by
+       FROM chart_entries ce WHERE ce.patient_id = :patientId
+       UNION ALL
+       SELECT r.id, r.patient_id, r.tooth_number, r.surface, r.condition_code, r.notes,
+         r.recorded_by, r.recorded_at, r.entered_at, r.is_cleared, r.revision_id,
+         r.history_action, r.changed_at, r.changed_by
+       FROM chart_entry_revisions r WHERE r.patient_id = :patientId
+     ) h
+     LEFT JOIN users u ON u.id = h.recorded_by
+     LEFT JOIN users editor ON editor.id = h.changed_by
+     WHERE (:toothNumber IS NULL OR h.tooth_number = :toothNumber)
+     ORDER BY h.recorded_at ASC, COALESCE(h.entered_at, h.recorded_at) ASC, h.id ASC, h.revision_id ASC`,
     { patientId, toothNumber },
   )
-  return rows.map(parseStrokeData)
+  return rows
+}
+
+export function getToothHistory(patientId, toothNumber) {
+  return getChartHistory(patientId, toothNumber)
 }
 
 export async function createChartEntry({ patientId, toothNumber, surface, conditionCode, notes, strokeData, recordedBy }) {
   return withChartMutation({ patientId }, async (connection) => {
+    await assertChartInput(connection, { patientId, toothNumber, conditionCode, surfaces: [surface] })
     const [result] = await connection.execute(
-      `INSERT INTO chart_entries (patient_id, tooth_number, surface, condition_code, notes, stroke_data, recorded_by)
-       VALUES (:patientId, :toothNumber, :surface, :conditionCode, :notes, :strokeData, :recordedBy)`,
+      `INSERT INTO chart_entries (patient_id, tooth_number, surface, condition_code, notes, stroke_data, recorded_by, entered_at)
+       VALUES (:patientId, :toothNumber, :surface, :conditionCode, :notes, :strokeData, :recordedBy, NOW(6))`,
       { patientId, toothNumber, surface, conditionCode, notes: notes ?? null, strokeData: strokeData ? JSON.stringify(strokeData) : null, recordedBy },
     )
     const [rows] = await connection.execute(`SELECT ce.*, u.full_name AS dentist_name FROM chart_entries ce JOIN users u ON u.id = ce.recorded_by WHERE ce.id = :id`, { id: result.insertId })
@@ -79,12 +95,13 @@ export async function clearChartEntry({ patientId, entryId, recordedBy }) {
     }
     const whole = entry.surface === 'whole' || WHOLE_TOOTH_CONDITIONS.includes(entry.condition_code)
     const surfaces = whole ? ALL_SURFACES : [entry.surface]
+    const recordedAt = new Date()
     for (const surface of surfaces) {
       await connection.execute(
-        `INSERT INTO chart_entries (patient_id, tooth_number, surface, condition_code, notes, recorded_by, is_cleared)
-         VALUES (:patientId, :toothNumber, :surface, :conditionCode, :notes, :recordedBy, 1)`,
+        `INSERT INTO chart_entries (patient_id, tooth_number, surface, condition_code, notes, recorded_by, is_cleared, recorded_at, entered_at)
+         VALUES (:patientId, :toothNumber, :surface, :conditionCode, :notes, :recordedBy, 1, :recordedAt, NOW(6))`,
         { patientId, toothNumber: entry.tooth_number, surface, conditionCode: entry.condition_code,
-          notes: 'Condition removed from chart', recordedBy },
+          notes: 'Condition removed from chart', recordedBy, recordedAt },
       )
     }
     return { entry, whole, surfaces }
@@ -106,12 +123,14 @@ export async function clearChartEntry({ patientId, entryId, recordedBy }) {
 // full-coverage crown.
 export async function createWholeToothEntry({ patientId, toothNumber, conditionCode, notes, recordedBy }) {
   return withChartMutation({ patientId }, async (connection) => {
+    await assertChartInput(connection, { patientId, toothNumber, conditionCode, surfaces: ['whole'] })
     let wholeEntryId = null
+    const recordedAt = new Date()
     for (const surface of ALL_SURFACES) {
       const [result] = await connection.execute(
-        `INSERT INTO chart_entries (patient_id, tooth_number, surface, condition_code, notes, recorded_by)
-         VALUES (:patientId, :toothNumber, :surface, :conditionCode, :notes, :recordedBy)`,
-        { patientId, toothNumber, surface, conditionCode, notes: notes ?? null, recordedBy },
+        `INSERT INTO chart_entries (patient_id, tooth_number, surface, condition_code, notes, recorded_by, recorded_at, entered_at)
+         VALUES (:patientId, :toothNumber, :surface, :conditionCode, :notes, :recordedBy, :recordedAt, NOW(6))`,
+        { patientId, toothNumber, surface, conditionCode, notes: notes ?? null, recordedBy, recordedAt },
       )
       if (surface === 'whole') wholeEntryId = result.insertId
     }

@@ -84,9 +84,9 @@ function ArchLabel({ x, y, children }) {
 // Parehong chart API at dentition policy ng 3D; hiwalay lang ang renderer.
 // printMode: napiling set lang, bukas ang legend, walang view controls.
 // alerts: { allergies, medicalHistory }, ipinapakita sa chart entry modal
-export default function Odontogram2D({ patientId, canEdit, printMode = false, alerts, dateOfBirth, dentition: selectedDentition, onDentitionChange, selectedTooth, onToothSelect }) {
-  const [entries, setEntries] = useState([])
-  const [loading, setLoading] = useState(true)
+export default function Odontogram2D({ patientId, canEdit, printMode = false, alerts, dateOfBirth, dentition: selectedDentition, onDentitionChange, selectedTooth, onToothSelect, printEntries }) {
+  const [entries, setEntries] = useState(printMode && printEntries ? printEntries : [])
+  const [loading, setLoading] = useState(!(printMode && printEntries))
   const [error, setError] = useState('')
   const [selection, setSelection] = useState(null) // { toothNumber, surface }
   const [highlightedTooth, setHighlightedTooth] = useState(null)
@@ -101,13 +101,14 @@ export default function Odontogram2D({ patientId, canEdit, printMode = false, al
   // hindi mawala ang chart (at ang focus) habang naglo-load
   const load = useCallback(
     (silent = false) => {
+      if (printMode && printEntries) { setEntries(printEntries); setLoading(false); return Promise.resolve() }
       if (!silent) setLoading(true)
       return getCurrentChart(patientId)
         .then(setEntries)
         .catch((err) => setError(err.response?.data?.error || 'Failed to load chart'))
         .finally(() => setLoading(false))
     },
-    [patientId],
+    [patientId, printMode, printEntries],
   )
 
   useEffect(() => {

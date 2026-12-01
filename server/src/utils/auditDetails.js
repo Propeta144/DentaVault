@@ -1,7 +1,7 @@
 import { EXTRA_PATIENT_FIELDS } from './patientFields.js'
 
 const SCALARS = new Set([
-  'name', 'count', 'toothNumber', 'surface', 'conditionCode', 'filename', 'xrayCount', 'totalRows',
+  'accountName', 'accountRole', 'name', 'count', 'toothNumber', 'surface', 'conditionCode', 'filename', 'xrayCount', 'totalRows',
   'createdCount', 'treatmentsAddedCount', 'duplicateCount', 'errorCount', 'reason', 'matchCount',
   'fileCount', 'limitedBy', 'windowMinutes', 'byPatient', 'findingCount', 'chartEntries',
   'chartChange', 'chartEntriesRemoved', 'fromChart', 'procedureName', 'treatmentDate',

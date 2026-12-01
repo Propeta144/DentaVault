@@ -48,11 +48,12 @@ router.put('/xrays/:id/reviewed', requireRole('dentist'), xraysController.markRe
 
 // X-ray-scoped 'to: gumagana sa isang image, base sa sarili niyang id.
 router.get('/xrays/:id/file', xraysController.getFile)
+router.get('/xrays/:id/annotation-history', requireRole('dentist'), xraysController.annotationHistory)
 router.put(
   '/xrays/:id/annotations',
   requireRole('dentist'),
   // Laman ng bawat guhit/text (#41): uri, coordinates, kulay, haba ng text, bilang
-  [body('annotations').custom(isValidAnnotations)],
+  [body('annotations').custom(isValidAnnotations), body('expectedVersion').isInt({ min: 0 }).withMessage('Reopen this X-ray before saving annotations.').toInt()],
   xraysController.updateAnnotations,
 )
 // Patient: sariling upload lang na hindi pa nare-review (tignan controller)

@@ -1,3 +1,4 @@
+import AppError from '../utils/AppError.js'
 import pool from '../config/db.js'
 import { EXTRA_PATIENT_FIELDS, toDbValue } from '../utils/patientFields.js'
 import { limitOffset } from '../utils/sqlLimit.js'
@@ -62,8 +63,8 @@ export async function listPatientsForExport({ search, searchMode }) {
 // Sa point of view ng app, yung mga soft-deleted patients, parang wala
 // nang existing (404, kagaya ng invalid id) — kept pa rin naman yung row
 // mismo para sa compliance/retention, pero wala nang lalabas dito sa API.
-export async function findPatientById(id) {
-  const [rows] = await pool.execute(
+export async function findPatientById(id, { conn = pool } = {}) {
+  const [rows] = await conn.execute(
     'SELECT * FROM patients WHERE id = :id AND deleted_at IS NULL',
     { id },
   )
@@ -89,26 +90,27 @@ export async function findPatientByCode(value) {
 // duplicate yung mga deleted patients — kapag ni-reimport ulit yung
 // parehong tao pagkatapos ma-delete ang record niya, dapat gumawa 'to ng
 // bago.
-export async function findPatientByNameAndDob(firstName, lastName, dateOfBirth) {
-  const [rows] = await pool.execute(
-    `SELECT id, patient_code FROM patients
+export async function findPatientByNameAndDob(firstName, lastName, dateOfBirth, { conn = pool } = {}) {
+  const [rows] = await conn.execute(
+    `SELECT * FROM patients
      WHERE LOWER(first_name) = LOWER(:firstName)
        AND LOWER(last_name) = LOWER(:lastName)
        AND date_of_birth = :dateOfBirth
        AND deleted_at IS NULL
-     LIMIT 1`,
+     LIMIT 2`,
     { firstName, lastName, dateOfBirth },
   )
+  if (rows.length > 1) throw new AppError('More than one patient matches this name and birth date. Use Manual Entry to choose the correct record.', 409)
   return rows[0] || null
 }
 
 // Hanggang 5 subok kapag nagkataong may kaparehong code na (UNIQUE index
 // ang magrereject) — halos imposible sa 1 trilyong kombinasyon, pero mas
 // mabuti nang may sagot kaysa mag-crash yung pag-register.
-export async function createPatient(data) {
+export async function createPatient(data, { conn = pool } = {}) {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await insertPatient(data, generatePatientCode())
+      return await insertPatient(data, generatePatientCode(), conn)
     } catch (err) {
       if (err.code !== 'ER_DUP_ENTRY' || !err.message.includes('patient_code') || attempt >= 5) throw err
     }
@@ -127,10 +129,10 @@ function extraFieldValues(data, sex) {
   return values
 }
 
-async function insertPatient(data, patientCode) {
+async function insertPatient(data, patientCode, conn) {
   const extras = extraFieldValues(data, data.sex)
   const extraColumns = EXTRA_PATIENT_FIELDS.filter((f) => f.key in extras)
-  const [result] = await pool.execute(
+  const [result] = await conn.execute(
     `INSERT INTO patients
       (patient_code, first_name, last_name, sex, date_of_birth, contact_number, email, address, medical_history, allergies, emergency_contact_name, emergency_contact_phone, is_legacy_migrated${extraColumns.map((f) => `, ${f.column}`).join('')})
      VALUES
@@ -152,7 +154,7 @@ async function insertPatient(data, patientCode) {
       isLegacyMigrated: data.isLegacyMigrated ? 1 : 0,
     },
   )
-  return findPatientById(result.insertId)
+  return findPatientById(result.insertId, { conn })
 }
 
 export async function updatePatient(id, data) {

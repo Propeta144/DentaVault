@@ -28,22 +28,23 @@ function groupSummary(group, form) {
 // (Periodontal Screening, Occlusion, Appliances, TMD) — para sa buong bibig.
 // Dentist: i-check at i-Save (lalabas ang Save kapag may binago). Patient at
 // print: basa lang. `printMode`: maikling listahan para sa papel.
-export default function IntraoralExam({ patientId, canEdit, printMode = false }) {
+export default function IntraoralExam({ patientId, canEdit, printMode = false, printExam }) {
   const { showToast } = useToast()
   const formId = useId()
-  const [exam, setExam] = useState(undefined) // undefined = naglo-load, null = wala pa
+  const [exam, setExam] = useState(printMode ? printExam : undefined) // undefined = naglo-load, null = wala pa
   const [form, setForm] = useState(EMPTY)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
+    if (printMode && printExam !== undefined) { setExam(printExam); return }
     getIntraoralExam(patientId)
       .then((e) => {
         setExam(e)
         setForm(toForm(e))
       })
       .catch(() => setError('Could not load the intraoral examination.'))
-  }, [patientId])
+  }, [patientId, printMode, printExam])
 
   const saved = toForm(exam)
   const dirty = JSON.stringify(form) !== JSON.stringify(saved)

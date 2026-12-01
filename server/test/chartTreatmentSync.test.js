@@ -23,7 +23,7 @@ function database() {
       if (sql.startsWith('INSERT INTO chart_entries')) {
         if (++inserts === db.failAt) throw Error('Chart insert failed')
         const id = ++nextId
-        db.chart.push({ id, patient_id: values.patientId, tooth_number: values.toothNumber, surface: values.surface, condition_code: values.conditionCode, treatment_id: values.treatmentId ?? null, notes: values.notes, stroke_data: values.strokeData ?? null, is_cleared: sql.includes('recordedBy, 1)') ? 1 : 0 })
+        db.chart.push({ id, patient_id: values.patientId, tooth_number: values.toothNumber, surface: values.surface, condition_code: values.conditionCode, treatment_id: values.treatmentId ?? null, notes: values.notes, stroke_data: values.strokeData ?? null, is_cleared: sql.includes('is_cleared') ? 1 : 0 })
         return [{ insertId: id }]
       }
       throw Error('Unexpected SQL in fixture: ' + sql)

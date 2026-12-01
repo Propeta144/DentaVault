@@ -179,6 +179,7 @@ router.put(
 router.delete('/:code/treatments/:treatmentId', requireRole('dentist'), patientsController.deleteTreatment)
 
 // Legacy Record Migration → Manual Entry (maraming lumang treatment nang sabay)
+router.post('/:code/treatments/visit', requireRole('dentist'), patientsController.addVisitTreatments)
 router.post('/:code/treatments/batch', requireRole('dentist'), patientsController.addTreatmentsBatch)
 
 router.get('/:code/summary', patientsController.summary)
