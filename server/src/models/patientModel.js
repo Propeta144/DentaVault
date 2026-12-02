@@ -1,6 +1,6 @@
 import AppError from '../utils/AppError.js'
 import pool from '../config/db.js'
-import { EXTRA_PATIENT_FIELDS, toDbValue } from '../utils/patientFields.js'
+import { CORE_FIELDS, HEALTH_FIELDS, EMERGENCY_FIELDS, PATIENT_JOINS, PATIENT_COLUMNS, storageValues } from '../utils/patientStorage.js'
 import { limitOffset } from '../utils/sqlLimit.js'
 import { generatePatientCode, normalizePatientCode } from '../utils/patientCode.js'
 import { patientSearchFilter } from '../utils/patientSearch.js'
@@ -26,8 +26,9 @@ export async function listPatients({ search, searchMode, sort, limit, offset }) 
 
   const [rows] = await pool.execute(
     `SELECT p.id, p.patient_code, p.first_name, p.last_name, p.sex, p.date_of_birth, p.contact_number, p.email,
-            p.allergies, p.medical_history, p.is_legacy_migrated, p.created_at, p.photo_version, lt.last_treatment_date
+            h.allergies, h.medical_history, p.is_legacy_migrated, p.created_at, p.photo_version, lt.last_treatment_date
      FROM patients p
+     LEFT JOIN patient_health_records h ON h.patient_id = p.id
      LEFT JOIN (
        SELECT patient_id, MAX(treatment_date) AS last_treatment_date
        FROM treatments
@@ -54,7 +55,7 @@ export async function listPatients({ search, searchMode, sort, limit, offset }) 
 export async function listPatientsForExport({ search, searchMode }) {
   const { where, params } = patientSearchFilter({ search, searchMode })
   const [rows] = await pool.execute(
-    `SELECT p.* FROM patients p ${where} ORDER BY p.last_name, p.first_name`,
+    `SELECT ${PATIENT_COLUMNS} FROM patients p ${PATIENT_JOINS} ${where} ORDER BY p.last_name, p.first_name`,
     params,
   )
   return rows
@@ -65,7 +66,7 @@ export async function listPatientsForExport({ search, searchMode }) {
 // mismo para sa compliance/retention, pero wala nang lalabas dito sa API.
 export async function findPatientById(id, { conn = pool } = {}) {
   const [rows] = await conn.execute(
-    'SELECT * FROM patients WHERE id = :id AND deleted_at IS NULL',
+    `SELECT ${PATIENT_COLUMNS} FROM patients p ${PATIENT_JOINS} WHERE p.id = :id AND p.deleted_at IS NULL`,
     { id },
   )
   return rows[0] || null
@@ -78,7 +79,7 @@ export async function findPatientByCode(value) {
   const code = normalizePatientCode(value)
   if (!code) return null
   const [rows] = await pool.execute(
-    'SELECT * FROM patients WHERE patient_code = :code AND deleted_at IS NULL',
+    `SELECT ${PATIENT_COLUMNS} FROM patients p ${PATIENT_JOINS} WHERE p.patient_code = :code AND p.deleted_at IS NULL`,
     { code },
   )
   return rows[0] || null
@@ -92,11 +93,11 @@ export async function findPatientByCode(value) {
 // bago.
 export async function findPatientByNameAndDob(firstName, lastName, dateOfBirth, { conn = pool } = {}) {
   const [rows] = await conn.execute(
-    `SELECT * FROM patients
-     WHERE LOWER(first_name) = LOWER(:firstName)
-       AND LOWER(last_name) = LOWER(:lastName)
-       AND date_of_birth = :dateOfBirth
-       AND deleted_at IS NULL
+    `SELECT ${PATIENT_COLUMNS} FROM patients p ${PATIENT_JOINS}
+     WHERE LOWER(p.first_name) = LOWER(:firstName)
+       AND LOWER(p.last_name) = LOWER(:lastName)
+       AND p.date_of_birth = :dateOfBirth
+       AND p.deleted_at IS NULL
      LIMIT 2`,
     { firstName, lastName, dateOfBirth },
   )
@@ -104,109 +105,63 @@ export async function findPatientByNameAndDob(firstName, lastName, dateOfBirth, 
   return rows[0] || null
 }
 
-// Hanggang 5 subok kapag nagkataong may kaparehong code na (UNIQUE index
-// ang magrereject) — halos imposible sa 1 trilyong kombinasyon, pero mas
-// mabuti nang may sagot kaysa mag-crash yung pag-register.
-export async function createPatient(data, { conn = pool } = {}) {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await insertPatient(data, generatePatientCode(), conn)
-    } catch (err) {
-      if (err.code !== 'ER_DUP_ENTRY' || !err.message.includes('patient_code') || attempt >= 5) throw err
-    }
-  }
+// One transaction covers the core profile, health answers and emergency contact.
+async function withPatientTransaction(outerConn, action) {
+  if (outerConn) return action(outerConn)
+  const conn = await pool.getConnection()
+  try {
+    await conn.beginTransaction()
+    const result = await action(conn)
+    await conn.commit()
+    return result
+  } catch (error) {
+    await conn.rollback()
+    throw error
+  } finally { conn.release() }
 }
 
-// Mga field ng Patient Information Record (migration 015) bilang
-// { key: value } na handa nang isulat: NULL ang blangko, 1/0 ang Yes/No, at
-// NULL ang pang-babae lang kapag male (tignan EXTRA_PATIENT_FIELDS).
-function extraFieldValues(data, sex) {
-  const values = {}
-  for (const field of EXTRA_PATIENT_FIELDS) {
-    if (data[field.key] === undefined) continue
-    values[field.key] = field.womenOnly && sex === 'male' ? null : toDbValue(field, data[field.key])
-  }
-  return values
+async function writeChild(conn, table, patientId, values) {
+  const params = { patientId, ...Object.fromEntries(values.map(v=>[v.key,v.value])) }
+  await conn.execute(`INSERT INTO ${table} (patient_id${values.map(v=>`, ${v.column}`).join('')})
+    VALUES (:patientId${values.map(v=>`, :${v.key}`).join('')})
+    ON DUPLICATE KEY UPDATE ${values.length ? values.map(v=>`${v.column}=VALUES(${v.column})`).join(', ') : 'patient_id=VALUES(patient_id)'}`,params)
 }
 
-async function insertPatient(data, patientCode, conn) {
-  const extras = extraFieldValues(data, data.sex)
-  const extraColumns = EXTRA_PATIENT_FIELDS.filter((f) => f.key in extras)
-  const [result] = await conn.execute(
-    `INSERT INTO patients
-      (patient_code, first_name, last_name, sex, date_of_birth, contact_number, email, address, medical_history, allergies, emergency_contact_name, emergency_contact_phone, is_legacy_migrated${extraColumns.map((f) => `, ${f.column}`).join('')})
-     VALUES
-      (:patientCode, :firstName, :lastName, :sex, :dateOfBirth, :contactNumber, :email, :address, :medicalHistory, :allergies, :emergencyContactName, :emergencyContactPhone, :isLegacyMigrated${extraColumns.map((f) => `, :${f.key}`).join('')})`,
-    {
-      ...extras,
-      patientCode,
-      firstName: data.firstName,
-      lastName: data.lastName,
-      sex: data.sex,
-      dateOfBirth: data.dateOfBirth,
-      contactNumber: data.contactNumber ?? null,
-      email: data.email ?? null,
-      address: data.address ?? null,
-      medicalHistory: data.medicalHistory ?? null,
-      allergies: data.allergies ?? null,
-      emergencyContactName: data.emergencyContactName ?? null,
-      emergencyContactPhone: data.emergencyContactPhone ?? null,
-      isLegacyMigrated: data.isLegacyMigrated ? 1 : 0,
-    },
-  )
-  return findPatientById(result.insertId, { conn })
+export async function createPatient(data, { conn } = {}) {
+  return withPatientTransaction(conn, async (db) => {
+    for(let attempt=1;;attempt++) {
+      const core=storageValues(data,CORE_FIELDS,data.sex)
+      const params={...Object.fromEntries(core.map(v=>[v.key,v.value])),patientCode:generatePatientCode(),isLegacyMigrated:data.isLegacyMigrated?1:0}
+      let result
+      try {
+        ;[result]=await db.execute(`INSERT INTO patients (patient_code,is_legacy_migrated${core.map(v=>`, ${v.column}`).join('')})
+          VALUES (:patientCode,:isLegacyMigrated${core.map(v=>`, :${v.key}`).join('')})`,params)
+      } catch(error) {
+        if(error.code==='ER_DUP_ENTRY'&&error.message.includes('patient_code')&&attempt<5)continue
+        throw error
+      }
+      await writeChild(db,'patient_health_records',result.insertId,storageValues(data,HEALTH_FIELDS,data.sex))
+      await writeChild(db,'patient_emergency_contacts',result.insertId,storageValues(data,EMERGENCY_FIELDS,data.sex))
+      return findPatientById(result.insertId,{conn:db})
+    }
+  })
 }
 
-export async function updatePatient(id, data) {
-  const fieldMap = {
-    firstName: 'first_name',
-    lastName: 'last_name',
-    sex: 'sex',
-    dateOfBirth: 'date_of_birth',
-    contactNumber: 'contact_number',
-    email: 'email',
-    address: 'address',
-    medicalHistory: 'medical_history',
-    allergies: 'allergies',
-    emergencyContactName: 'emergency_contact_name',
-    emergencyContactPhone: 'emergency_contact_phone',
-  }
-
-  const setClauses = []
-  const params = { id }
-
-  for (const [key, column] of Object.entries(fieldMap)) {
-    if (data[key] !== undefined) {
-      setClauses.push(`${column} = :${key}`)
-      params[key] = data[key]
+export async function updatePatient(id, data, { conn } = {}) {
+  return withPatientTransaction(conn, async (db) => {
+    const [[locked]]=await db.execute('SELECT id, sex FROM patients WHERE id=:id AND deleted_at IS NULL FOR UPDATE',{id})
+    if(!locked)throw new AppError('Patient not found',404)
+    const sex=data.sex??locked.sex
+    const core=storageValues(data,CORE_FIELDS,sex)
+    const health=storageValues(data,HEALTH_FIELDS,sex)
+    const emergency=storageValues(data,EMERGENCY_FIELDS,sex)
+    if(core.length||health.length||emergency.length) {
+      await db.execute(`UPDATE patients SET updated_at=CURRENT_TIMESTAMP${core.map(v=>`, ${v.column}=:${v.key}`).join('')} WHERE id=:id`,{id,...Object.fromEntries(core.map(v=>[v.key,v.value]))})
+      if(health.length)await writeChild(db,'patient_health_records',id,health)
+      if(emergency.length)await writeChild(db,'patient_emergency_contacts',id,emergency)
     }
-  }
-
-  // Patient Information Record fields (whitelist din: galing sa
-  // EXTRA_PATIENT_FIELDS ang column name, hindi sa request)
-  let sex = data.sex
-  if (sex === undefined) sex = (await findPatientById(id))?.sex
-  const extras = extraFieldValues(data, sex)
-  for (const field of EXTRA_PATIENT_FIELDS) {
-    if (field.key in extras) {
-      setClauses.push(`${field.column} = :${field.key}`)
-      params[field.key] = extras[field.key]
-    }
-  }
-  // Kapag ginawang male, burahin ang pang-babae lang kahit hindi ipinadala
-  if (sex === 'male') {
-    for (const field of EXTRA_PATIENT_FIELDS.filter((f) => f.womenOnly && !(f.key in extras))) {
-      setClauses.push(`${field.column} = NULL`)
-    }
-  }
-
-  if (setClauses.length === 0) return findPatientById(id)
-
-  await pool.execute(
-    `UPDATE patients SET ${setClauses.join(', ')} WHERE id = :id`,
-    params,
-  )
-  return findPatientById(id)
+    return findPatientById(id,{conn:db})
+  })
 }
 
 export async function softDeletePatient(id) {

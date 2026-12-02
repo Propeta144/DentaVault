@@ -149,14 +149,14 @@ export async function listDashboardRecords({ kind, procedure, period, dateFrom, 
 export async function getAllergiesNotRecorded({ limit = 5 } = {}) {
   const [rows] = await pool.execute(
     `SELECT p.patient_code, p.first_name, p.last_name, p.date_of_birth, p.photo_version
-     FROM patients p
-     WHERE p.deleted_at IS NULL AND (p.allergies IS NULL OR TRIM(p.allergies) = '')
+     FROM patients p LEFT JOIN patient_health_records h ON h.patient_id=p.id
+     WHERE p.deleted_at IS NULL AND (h.allergies IS NULL OR TRIM(h.allergies) = '')
      ORDER BY p.last_name, p.first_name
      LIMIT ${Number(limit)}`,
   )
   const [[{ total }]] = await pool.execute(
-    `SELECT COUNT(*) AS total FROM patients p
-     WHERE p.deleted_at IS NULL AND (p.allergies IS NULL OR TRIM(p.allergies) = '')`,
+    `SELECT COUNT(*) AS total FROM patients p LEFT JOIN patient_health_records h ON h.patient_id=p.id
+     WHERE p.deleted_at IS NULL AND (h.allergies IS NULL OR TRIM(h.allergies) = '')`,
   )
   return { rows, total }
 }
